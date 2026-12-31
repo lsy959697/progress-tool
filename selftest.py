@@ -699,6 +699,48 @@ def t_data_migration_app():
     return "旧数据迁移/不覆盖新数据/app结构/启动器可执行/zip无数据key"
 
 
+def t_windows_compat():
+    import zipfile as _z
+    # bat：纯 ASCII + CRLF（cmd OEM 代码页解析，UTF-8 中文会乱码/乱行）
+    for name in ("start.bat", "update.bat"):
+        data = (BASE / name).read_bytes()
+        assert all(b < 128 for b in data), f"{name} 含非 ASCII"
+        assert b"\r\n" in data and data.replace(b"\r\n", b"").find(b"\n") == -1, \
+            f"{name} 不是纯 CRLF"
+    start = (BASE / "start.bat").read_text(encoding="ascii")
+    for must in ("py -3", "WindowsApps", "127.0.0.1:8765/api/version",
+                 'start "" "http://127.0.0.1:8765/"', "python.org",
+                 "Add python.exe to PATH", 'cd /d "%~dp0"'):
+        assert must in start, f"start.bat 缺 {must}"
+    assert "taskkill" not in start, "start.bat 不应杀已有服务（重复启动只开页面）"
+    upd = (BASE / "update.bat").read_text(encoding="ascii")
+    assert ".progress-ledger" in upd and "robocopy" in upd
+    # 更新覆盖换行修复：bat→CRLF，command/sh→LF
+    assert server.normalize_script_newlines("start.bat", b"a\nb\r\nc") == b"a\r\nb\r\nc"
+    assert server.normalize_script_newlines("x.command", b"a\r\nb") == b"a\nb"
+    assert server.normalize_script_newlines("server.py", b"a\nb") == b"a\nb"
+    # Windows 自重启走 Popen+退出，不用 execv；旧目录候选含 OneDrive/进度台
+    src = (BASE / "server.py").read_text(encoding="utf-8")
+    assert "CREATE_NEW_PROCESS_GROUP" in src and "IS_WINDOWS" in src
+    cands = [str(c) for c in server._legacy_candidates()]
+    assert any("OneDrive" in c for c in cands) and any(c.endswith("进度台") for c in cands), cands
+    # Windows 单包结构：单文件夹、说明 BOM、无数据/key、bat CRLF
+    import make_windows
+    root, zp = make_windows.build(tmp / "win-dist")
+    assert (root / "start.bat").exists() and (root / "server.py").exists()
+    assert (root / "vendor" / "openpyxl").is_dir()
+    guide = (root / "使用说明.txt").read_bytes()
+    assert guide.startswith(b"\xef\xbb\xbf") and "桌面快捷方式".encode() in guide
+    with _z.ZipFile(zp) as zf:
+        zn = zf.namelist()
+        assert zn and all(n.startswith("进度台/") for n in zn), zn[:5]
+        assert not any(n.endswith(("ledger.db", "config.json")) or "__pycache__" in n
+                       for n in zn), zn
+        bat = zf.read("进度台/start.bat")
+        assert b"\r\n" in bat and all(b < 128 for b in bat)
+    return "bat ASCII/CRLF/Python探测/商店假python/重复启动/换行修复/Win自重启/OneDrive迁移/单包无数据"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -719,6 +761,7 @@ def main():
     check("首次使用指南/模板下载", t_first_use_guide)
     check("更新后脚本执行权限", t_update_script_permissions)
     check("固定数据目录迁移/app打包", t_data_migration_app)
+    check("Windows兼容/单包", t_windows_compat)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

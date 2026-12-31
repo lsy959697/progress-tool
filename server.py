@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.8"
+VERSION = "1.8.9"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -43,6 +43,13 @@ RUNTIME_SKIP = {"ledger.db", "config.json", "inbox", "backups", "diagnostics.log
                 "last-selfcheck.json", "__pycache__", "_import.xlsx", "项目台账-导出.xlsx",
                 "项目台账-模板.xlsx"}
 SCRIPT_EXTS = {".command", ".sh", ".bat"}
+IS_WINDOWS = os.name == "nt"
+# Windows 控制台默认 GBK，中文/符号 print 会乱码甚至报错；统一 UTF-8 容错输出
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 
 def fix_script_permissions(base=None):
@@ -70,9 +77,14 @@ def fix_script_permissions(base=None):
 
 def _legacy_candidates():
     home = Path.home()
-    cands = [BASE, home / "Desktop" / "web-ledger", home / "Downloads" / "web-ledger",
-             home / "Documents" / "web-ledger", home / "web-ledger"]
-    for pat in ("Desktop/*/ledger.db", "Downloads/*/ledger.db", "Documents/*/ledger.db"):
+    roots = [home, home / "OneDrive", home / "OneDrive - Personal"]
+    cands = [BASE, home / "web-ledger", home / "进度台"]
+    for r in roots:
+        for sub in ("Desktop", "Downloads", "Documents"):
+            cands += [r / sub / "web-ledger", r / sub / "进度台"]
+    for pat in ("Desktop/*/ledger.db", "Downloads/*/ledger.db", "Documents/*/ledger.db",
+                "OneDrive/Desktop/*/ledger.db", "OneDrive/Documents/*/ledger.db",
+                "OneDrive/Downloads/*/ledger.db"):
         try:
             cands += [f.parent for f in home.glob(pat)]
         except OSError:
@@ -202,7 +214,7 @@ def check_deepseek_reachable(base_url=None, timeout=8):
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         reason = str(getattr(e, "reason", e))
         if "CERTIFICATE_VERIFY_FAILED" in reason or "self-signed" in reason.lower():
-            curl = shutil.which("curl")
+            curl = shutil.which("curl") or shutil.which("curl.exe")
             return _check("DeepSeek 接口连通性", "warn",
                           "证书校验失败（公司网络代理证书？）：" + reason[:160],
                           "工具识别时会自动改走系统 curl（钥匙串信任）"
@@ -295,7 +307,11 @@ def run_selfcheck(port=None, network=True):
         scripts = [i.name for i in BASE.iterdir()
                    if i.is_file() and i.suffix.lower() in SCRIPT_EXTS]
         not_exec = [n for n in scripts if not os.access(BASE / n, os.X_OK)]
-        if failed or not_exec:
+        if IS_WINDOWS:
+            # Windows 无执行位概念，.bat 双击即可；只确认脚本文件齐全
+            checks.append(_check("启动脚本", "pass",
+                                 f"Windows 启动脚本齐全：{'、'.join(scripts)}（双击 start.bat 启动）"))
+        elif failed or not_exec:
             checks.append(_check("启动脚本执行权限", "warn",
                                  f"脚本 {scripts}，未能恢复执行位：{failed or not_exec}",
                                  "在终端对工具目录执行 chmod +x *.command *.sh 后再双击启动。"))
@@ -1878,7 +1894,7 @@ def ai_recognize(names, text="", user=None):
             if "CERTIFICATE_VERIFY_FAILED" not in str(getattr(e, "reason", e)):
                 raise
             # 公司网络可能有代理证书：改用系统 curl（走系统钥匙串信任）
-            r = subprocess.run(["curl", "-sS", "-m", "120", "-X", "POST", url,
+            r = subprocess.run([shutil.which("curl") or shutil.which("curl.exe") or "curl", "-sS", "-m", "120", "-X", "POST", url,
                                 "-H", "Content-Type: application/json",
                                 "-H", "Authorization: Bearer " + cfg["api_key"],
                                 "--data-binary", "@-"],
@@ -1947,7 +1963,7 @@ def fetch_bytes(url, timeout=60):
     except urllib.error.URLError as e:
         if "CERTIFICATE_VERIFY_FAILED" not in str(getattr(e, "reason", e)):
             raise ValueError(f"连接更新源失败：{getattr(e, 'reason', e)}")
-        r = subprocess.run(["curl", "-fsSL", "-m", str(timeout), url],
+        r = subprocess.run([shutil.which("curl") or shutil.which("curl.exe") or "curl", "-fsSL", "-m", str(timeout), url],
                            capture_output=True, timeout=timeout + 10)
         if r.returncode != 0:
             raise ValueError("连接更新源失败（证书校验）：系统 curl 也失败："
@@ -2033,6 +2049,17 @@ def _restore_program_files(backup_dir):
     fix_script_permissions()  # 回滚后同样恢复脚本执行位
 
 
+def normalize_script_newlines(rel, content):
+    """更新覆盖脚本时按平台修换行：.bat 必须 CRLF（LF 在 cmd 下会乱行），
+    .command/.sh 必须 LF（CRLF 在 bash 下报错）。"""
+    low = rel.lower()
+    if low.endswith(".bat"):
+        return content.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    if low.endswith((".command", ".sh")):
+        return content.replace(b"\r\n", b"\n")
+    return content
+
+
 def apply_update():
     info = check_update()
     if not info["has_update"]:
@@ -2044,6 +2071,7 @@ def apply_update():
     backup_dir = _backup_program_files()
     try:
         for rel, content in files.items():
+            content = normalize_script_newlines(rel, content)
             target = BASE / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_suffix(target.suffix + ".upd-tmp")
@@ -2072,6 +2100,12 @@ def restart_self():
             pass
         args = [sys.executable, str(BASE / "server.py"),
                 "--port", str(SERVER_PORT or 8765), "--no-browser"]
+        if IS_WINDOWS:
+            # Windows 无真 exec：新起进程（独立进程组）后本进程退出，端口已关监听释放
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen(args, cwd=str(BASE), creationflags=flags,
+                             close_fds=True)
+            os._exit(0)
         os.execv(sys.executable, args)
     threading.Thread(target=_go, daemon=True).start()
 
@@ -2734,8 +2768,11 @@ def main():
         except OSError:
             if port == args.port:
                 # 8765 已有旧版在跑：提示用更新脚本，不要悄悄换端口让旧标签页连死服务
-                print(f"端口 {args.port} 已被占用（多半是旧版台账还在运行）。"
-                      "请双击「更新并重启.command」或先关掉旧终端窗口，再启动。", flush=True)
+                hint = ("请先关掉旧版台账的黑色窗口，再双击 start.bat 启动。"
+                        if IS_WINDOWS else
+                        "请双击「更新并重启.command」或先关掉旧终端窗口，再启动。")
+                print(f"端口 {args.port} 已被占用（多半是旧版台账还在运行）。{hint}",
+                      flush=True)
             continue
     if server is None:
         sys.exit("端口被占用，无法启动：请关掉旧版台账终端后重试")

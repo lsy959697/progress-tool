@@ -13,7 +13,7 @@ APP_NAME = "进度台.app"
 PROGRAM_FILES = ["server.py", "index.html", "selftest.py", "version.json",
                  "README.md", "Marvis提案提示词.md", "提案示例.json",
                  "start.sh", "start.bat", "update.sh", "update.bat",
-                 "启动台账.command", "更新并重启.command", "make_app.py"]
+                 "启动台账.command", "更新并重启.command", "make_app.py", "make_windows.py"]
 
 LAUNCHER = """#!/bin/bash
 # 进度台启动器：已在运行就直接开页面，不重复起服务
@@ -48,8 +48,11 @@ GUIDE = """进度台 使用说明
 工具内「检查更新」更新 app 内部程序，数据目录不动，更新后自动重启刷新。
 
 【Windows 员工】
-用单个文件夹包：解压后右键 start.bat → 发送到 → 桌面快捷方式，以后双击桌面快捷方式启动。
-数据同样固定存 %USERPROFILE%\\.progress-ledger\\。
+1. 解压「进度台-Windows.zip」得到「进度台」文件夹。
+2. 双击文件夹里的 start.bat，浏览器自动打开；黑色窗口使用期间不要关。
+3. 右键 start.bat → 发送到 → 桌面快捷方式，以后双击桌面图标启动。
+没装 Python 时脚本会提示：到 python.org 装 3.9+ 并勾选 Add python.exe to PATH
+（微软商店的 python 假入口会被自动跳过）。数据固定存 %USERPROFILE%\\.progress-ledger\\。
 """
 
 

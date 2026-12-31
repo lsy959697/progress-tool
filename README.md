@@ -2,13 +2,16 @@
 
 Marvis 做前端语义提案，本工具做确定性账本：落账、排序折叠、标绿、停滞计算、校验、备份、Excel 导入导出全部由工具完成，Marvis 不再直写 Excel。
 
-## 启动
+## 安装启动（macOS / Windows）
 
-- Mac：双击 `启动台账.command`（首次如被拦截：右键 → 打开）。浏览器自动打开台账页。
-- Windows：双击 `start.bat`。
+**Mac 三步**：① 解压把「进度台.app」拖到应用程序或桌面；② 第一次右键 app → 打开（未公证只拦一次）；③ 以后双击启动，浏览器自动打开，重复双击只开页面。
+
+**Windows 三步**：① 解压「进度台-Windows.zip」得到「进度台」文件夹（中文/空格路径都可以）；② 双击 `start.bat`，浏览器自动打开（黑色窗口使用期间不要关，重复双击只开页面）；③ 右键 `start.bat` → 发送到 → 桌面快捷方式，以后双击桌面图标。
+
+- 依赖 Python 3.9+（openpyxl/certifi 已内置 vendor，免装）。Windows 没装 Python 时脚本会提示去 python.org 安装并勾选「Add python.exe to PATH」；微软商店的 python 假入口会被自动识别跳过，启动脚本依次探测 `py -3` / `python` / `python3` 并校验版本与 expat。
+- 数据/备份/截图/API key 两系统都固定存用户目录 `.progress-ledger`（Mac `~/.progress-ledger/`，Windows `%USERPROFILE%\.progress-ledger\`），不在程序包里；旧目录数据首次启动自动迁移，覆盖更新/换目录不丢。
+- 更新：工具内「检查更新」一键更新自动重启（Windows 同样支持）；服务只监听 127.0.0.1，数据不出本机。
 - 命令行：`python3 server.py`（可选 `--port 8765`、`--no-browser`）。
-
-依赖：Python 3.9+，以及 openpyxl（仅 Excel 导入/导出用；启动脚本会自动检测并尝试 `pip install --user openpyxl`）。服务只监听 127.0.0.1，数据不出本机。
 
 
 ## v1.7.1：行高修复
