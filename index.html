@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目台账</title>
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--muted:#8a8a8e;--line:#e5e5ea;
+--accent:#007aff;--green:#248a3d;--greenbg:#d8f3dc;--yellow:#fff3cd;--red:#fde2e2;--redtext:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f2f2f7;--muted:#98989f;
+--line:#38383a;--greenbg:#12351d;--yellow:#3d3410;--red:#3d1414;--redtext:#ff9d94}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+background:var(--bg);color:var(--text)}
+.toolbar{position:sticky;top:12px;z-index:30;margin:12px auto;max-width:1480px;padding:10px 14px;
+display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-radius:28px;
+background:color-mix(in srgb,var(--card) 65%,transparent);backdrop-filter:blur(22px) saturate(1.8);
+-webkit-backdrop-filter:blur(22px) saturate(1.8);border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+box-shadow:0 8px 32px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.5)}
+.toolbar h1{font-size:19px;margin:0 6px 0 4px;letter-spacing:.02em}
+.spacer{flex:1}
+button,.btn{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;
+padding:7px 16px;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{border-color:var(--accent);color:var(--accent)}
+button:active,.btn:active{transform:scale(.97)}
+button:disabled{opacity:.45;cursor:default;transform:none}
+button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.toolbar button{white-space:nowrap}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{color:#fff;opacity:.9}
+main{max-width:1480px;margin:0 auto;padding:4px 16px 60px}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+.stat{background:var(--card);border-radius:20px;padding:16px 18px;border:1px solid var(--line)}
+.stat b{font-size:30px;display:block;line-height:1.1}
+.stat span{color:var(--muted);font-size:13px}
+.stat.warn b{color:#b54708}.stat.bad b{color:var(--redtext)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.tabs button.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+input,select,textarea{border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;
+background:var(--card);color:var(--text)}
+textarea{border-radius:16px;width:100%;min-height:160px;font-family:ui-monospace,Menlo,monospace}
+.tablewrap{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:auto}
+table{border-collapse:collapse;width:100%;min-width:1900px;table-layout:fixed}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px;line-height:1.4;overflow:hidden}
+th{position:sticky;top:0;background:var(--card);color:var(--muted);font-weight:600;white-space:nowrap;z-index:2}
+tbody tr{cursor:pointer}tbody tr:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+tr.ended td.title{background:var(--greenbg);color:var(--green);font-weight:600}
+tr.stale3 td.days{background:var(--yellow)}tr.stale7 td.days{background:var(--red);color:var(--redtext);font-weight:700}
+.pill{display:inline-block;padding:1px 10px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:12px;white-space:nowrap}
+.pill.pending{color:#b54708;border-color:#e8c87a}.pill.done{color:var(--green)}
+.foldbar{padding:12px 16px;display:flex;gap:12px;align-items:center;color:var(--muted)}
+.drawer{position:fixed;top:10px;right:10px;height:calc(100dvh - 20px);width:min(480px,94vw);z-index:50;border-radius:28px;
+background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(26px) saturate(1.8);
+-webkit-backdrop-filter:blur(26px) saturate(1.8);border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+box-shadow:-16px 0 48px rgba(0,0,0,.2);padding:22px;overflow:auto;transform:translateX(105%);transition:transform .25s}
+.drawer.open{transform:none}
+.drawer h2{margin:0 0 14px;font-size:18px}
+.field{margin-bottom:12px}.field label{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
+.field input,.field select,.field textarea{width:100%;border-radius:12px}
+.field textarea{min-height:70px;font-family:inherit}
+.switch{display:flex;align-items:center;gap:10px}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;padding:16px}
+.modal.open{display:flex}
+.sheet{background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(26px) saturate(1.8);
+-webkit-backdrop-filter:blur(26px) saturate(1.8);border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+border-radius:28px;box-shadow:0 24px 64px rgba(0,0,0,.28);max-width:920px;width:100%;max-height:92dvh;overflow:auto;padding:24px}
+.sheet h2{margin-top:0}
+.rowline{border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:8px 0;display:flex;gap:10px;align-items:flex-start}
+.muted{color:var(--muted);font-size:13px}.warn{color:#b54708}.err{color:var(--redtext)}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:80;background:var(--text);
+color:var(--bg);padding:10px 22px;border-radius:999px;display:none;box-shadow:0 8px 28px rgba(0,0,0,.25)}
+.dropzone{border:2px dashed var(--line);border-radius:20px;padding:28px 16px;text-align:center;
+color:var(--muted);cursor:pointer;margin:12px 0}
+.dropzone.over{border-color:var(--accent);color:var(--accent);
+background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:12px 0}
+.thumb{border:1px solid var(--line);border-radius:16px;padding:8px;background:var(--bg)}
+.thumb img{width:100%;height:110px;object-fit:cover;border-radius:10px;display:block;cursor:zoom-in}
+.thumb .meta{font-size:12px;color:var(--muted);margin-top:6px;word-break:break-all}
+.thumb .ops{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.thumb .ops button{padding:3px 10px;font-size:12px}
+.step{font-weight:700;margin:20px 0 6px}
+td{word-break:break-word;overflow-wrap:anywhere}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.density-comfort th,body.density-comfort td{padding:12px 12px}
+body.density-comfort .clamp{-webkit-line-clamp:4}
+.density{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--card)}
+.density button{border:none;border-radius:0;padding:7px 14px;background:transparent}
+.density button.on{background:var(--text);color:var(--bg)}
+.empty{padding:36px 16px;text-align:center;color:var(--muted)}
+
+th .thlabel{cursor:pointer;user-select:none}
+th .thlabel:hover{color:var(--accent)}
+th .sortmark{color:var(--accent);font-size:11px}
+.funnel{border:none;background:transparent;padding:2px 5px;margin-left:2px;border-radius:999px;
+color:var(--muted);font-size:12px;line-height:1;vertical-align:middle}
+.funnel:hover{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.funnel.on{background:var(--accent);color:#fff}
+.funnel.on:hover{color:#fff}
+#filterPanel{position:fixed;z-index:70;width:min(320px,94vw);max-height:min(70dvh,520px);overflow:auto;
+border-radius:24px;padding:16px;display:none;
+background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(26px) saturate(1.8);
+-webkit-backdrop-filter:blur(26px) saturate(1.8);
+border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+box-shadow:0 24px 64px rgba(0,0,0,.28)}
+#filterPanel.open{display:block}
+#filterPanel h3{margin:0 0 10px;font-size:15px}
+#filterPanel input[type=text],#filterPanel input[type=number],#filterPanel input[type=date]{width:100%;border-radius:12px;margin:4px 0}
+.fp-opts{display:grid;gap:2px;max-height:300px;overflow:auto}
+.fp-opts label{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:10px;cursor:pointer;font-size:14px}
+.fp-opts label:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.fp-opts .cnt{margin-left:auto;color:var(--muted);font-size:12px}
+.fp-presets{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.fp-presets button{padding:5px 12px;font-size:13px}
+.fp-presets button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.fp-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.fp-range{display:flex;gap:8px;align-items:center}
+.fp-range input{flex:1;min-width:0}
+.chips{display:none;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.chips.show{display:flex}
+.chip{display:inline-flex;gap:6px;align-items:center;padding:5px 8px 5px 14px;border-radius:999px;
+background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);
+font-size:13px}
+.chip button{border:none;background:transparent;padding:0 4px;font-size:14px;color:var(--accent)}
+#loginOverlay{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;
+padding:16px;background:color-mix(in srgb,var(--bg) 55%,transparent);
+backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6)}
+#loginOverlay.open{display:flex}
+.loginCard{width:min(400px,94vw);border-radius:28px;padding:28px;
+background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(26px) saturate(1.8);
+border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+box-shadow:0 24px 64px rgba(0,0,0,.28)}
+.loginCard h2{margin:0 0 6px}.loginCard input{width:100%;border-radius:14px;margin:6px 0}
+.loginCard button{width:100%;padding:11px;margin-top:10px}
+.setrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);
+border-radius:14px;padding:10px 14px;margin:8px 0}
+.setrow input[type=text]{border-radius:10px;padding:6px 10px}
+.subchecks{display:flex;gap:6px;flex-wrap:wrap}
+.subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
+@media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
+@media(max-width:760px){
+ .toolbar{margin:10px;border-radius:24px;padding:10px 12px}
+ .toolbar h1{font-size:17px;width:100%}
+ main{padding:2px 10px 48px}
+ .summary{grid-template-columns:1fr 1fr;gap:10px}
+ .stat{padding:13px 15px}.stat b{font-size:25px}
+ .filters input{flex:1 1 100%;min-width:0!important}
+ .filters select{flex:1}
+ .sheet{padding:18px;border-radius:24px}
+ .drawer{top:6px;right:6px;height:calc(100dvh - 12px);padding:18px}
+}
+.updwrap{position:relative}.upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+</style></head><body>
+<div class="toolbar">
+  <h1>项目台账</h1>
+  <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
+  <button class="primary" onclick="openInbox()">数据引入</button>
+  <button onclick="openModal('proposalModal')">导入 Marvis 提案</button>
+  <button id="importBtn" onclick="document.getElementById('excelFile').click()">导入 Excel 台账</button>
+  <input type="file" id="excelFile" accept=".xlsx" hidden onchange="importExcel(this)">
+  <a class="btn" href="/api/export-excel">导出 Excel</a>
+  <div class="spacer"></div>
+  <span class="muted" id="userChip"></span>
+  <button onclick="openSettings()">账号与主体</button>
+  <button onclick="logout()">退出登录</button>
+  <button onclick="showHistory()">历史记录</button>
+  <button onclick="showValidate()">校验报告</button>
+  <span class="updwrap"><button id="updateBtn" onclick="checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
+  <span class="muted" id="verTop"></span>
+  <button onclick="showSelfcheck()">自检</button>
+</div>
+<main>
+  <div class="summary" id="summary"></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="filters">
+    <input id="kw" placeholder="搜索编号 / 事项 / 节点 / 等谁" style="min-width:260px" oninput="render()">
+    <select id="fcat" onchange="render()"><option value="">全部分类</option></select>
+    <select id="fconf" onchange="render()"><option value="">全部置信状态</option></select>
+    <select id="fstate" onchange="render()">
+      <option value="">在办+已完成</option><option value="active">只看在办</option>
+      <option value="ended">只看已完成</option><option value="stale">停滞3天+</option>
+      <option value="pending">待确认/待分类</option></select>
+    <span class="density" title="行密度"><button id="densCompact" onclick="setDensity('compact')">紧凑</button><button id="densComfort" onclick="setDensity('comfort')">舒适</button></span>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="tablewrap"><table><colgroup>
+    <col style="width:76px"><col style="width:72px"><col style="width:240px"><col style="width:84px">
+    <col style="width:300px"><col style="width:110px"><col style="width:200px"><col style="width:104px">
+    <col style="width:64px"><col style="width:84px"><col style="width:110px"><col style="width:80px">
+    <col style="width:120px"><col style="width:76px"><col style="width:180px"></colgroup>
+    <thead><tr id="thead"></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div class="foldbar" id="foldbar"></div></div>
+  <p class="muted">版本 <span id="ver">…</span>。点击行编辑看全文，悬停单元格看全文，表头漏斗筛选、点列名排序。结束行事项列标绿并收进已完成区；停滞≥3天标黄、≥7天标红。数据只存本机。</p>
+</main>
+
+<aside class="drawer" id="drawer"></aside>
+
+<div class="modal" id="proposalModal"><div class="sheet">
+  <h2>导入 Marvis 提案</h2>
+  <p class="muted">粘贴提案 JSON（数组），或上传 .json 文件。先预览匹配，再勾选落账；落账前自动备份数据库。</p>
+  <textarea id="proposalText" placeholder='[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"…","等谁":"…","下一步":"…","截图时间":"2026-12-31","置信状态":"待确认","依据原话":"…"}]'></textarea>
+  <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap">
+    <button onclick="document.getElementById('proposalFile').click()">上传 JSON 文件</button>
+    <input type="file" id="proposalFile" accept=".json,.txt" hidden onchange="loadProposalFile(this)">
+    <button class="primary" onclick="previewProposals()">预览匹配</button>
+    <button onclick="closeModal('proposalModal')">关闭</button>
+  </div>
+  <div id="proposalPreview"></div>
+</div></div>
+
+<div class="modal" id="inboxModal"><div class="sheet">
+  <h2>数据引入</h2>
+  <p class="muted">截图直接进工具：拖拽多张、点击选择，或在本窗口按 Ctrl+V / ⌘V 粘贴。截图存在工具目录
+  <code>inbox/</code>，处理完自动移到 <code>inbox/done/</code>。</p>
+  <div class="step">第 1 步 · 放入截图（或粘贴聊天文字）</div>
+  <div class="dropzone" id="dropzone">把微信截图拖到这里，或点击选择多张图片<br>
+    <span class="muted">也可以直接 Ctrl+V / ⌘V 粘贴截图</span></div>
+  <input type="file" id="inboxFiles" accept="image/*" multiple hidden onchange="uploadInboxFiles(this.files);this.value=''">
+  <div id="inboxList"></div>
+  <textarea id="inboxText" style="min-height:90px;font-family:inherit"
+    placeholder="纯文本引入：把聊天文字粘贴到这里（可与截图一起生成任务单）"></textarea>
+  <div class="step">第 2 步 · AI 自动识别（DeepSeek）</div>
+  <p class="muted">勾选截图点「AI 识别生成提案」，自动出提案预览，勾选落账，截图自动归档。
+  截图会发送到 DeepSeek 服务识别，费用按 token 计（约几厘/张）。</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <button class="primary" id="aiBtn" onclick="aiRecognize()">AI 识别生成提案</button>
+    <span class="muted" id="aiStatus"></span>
+  </div>
+  <details style="margin-top:12px">
+    <summary style="cursor:pointer">AI 设置（API key / 模型）<span class="muted" id="aiCfgState"></span></summary>
+    <div style="display:grid;gap:8px;margin-top:10px">
+      <input id="aiKey" type="password" placeholder="DeepSeek API key（sk-…，留空不改）" autocomplete="off">
+      <input id="aiModel" placeholder="模型名，默认 deepseek-flash（须支持图片）">
+      <input id="aiBase" placeholder="base_url，默认 https://api.deepseek.com">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button onclick="saveAiConfig()">保存设置</button>
+        <button style="color:var(--redtext)" onclick="clearAiKey()">清除 key</button>
+      </div>
+      <p class="muted">key 只存本机工具目录 config.json，不回显明文。注意 deepseek-v4-pro 不支持图片，请用 deepseek-flash。</p>
+    </div>
+  </details>
+  <div class="step">手动兜底 · 生成 Marvis 任务单</div>
+  <p class="muted">不用 AI 时：勾选要处理的截图，生成任务单并复制，粘贴发给 Marvis；它按任务单里的截图路径识别，只回提案 JSON。</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="primary" onclick="copyTask()">生成并复制任务单</button>
+    <button onclick="closeModal('inboxModal')">关闭</button>
+  </div>
+  <textarea id="taskText" style="min-height:110px;margin-top:10px" readonly
+    placeholder="任务单会生成在这里，可手动全选复制"></textarea>
+  <div class="step">第 3 步 · Marvis 回的 JSON 粘贴落账</div>
+  <textarea id="inboxProposalText" placeholder="把 Marvis 回复的提案 JSON 粘贴到这里"></textarea>
+  <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap">
+    <button class="primary" onclick="previewInboxProposals()">预览匹配</button>
+  </div>
+  <div id="inboxProposalPreview"></div>
+</div></div>
+
+<div class="modal" id="selfcheckModal"><div class="sheet">
+  <h2>自检与诊断 <span class="muted" id="scVer"></span></h2>
+  <p class="muted">出问题不用截图描述：点「复制诊断信息」粘贴发给维护者即可（不含 API key 和业务数据）。</p>
+  <div id="scBody"><p class="muted">正在自检（含联网探测 DeepSeek）…</p></div>
+  <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
+    <button class="primary" onclick="copyDiagnostics()">复制诊断信息</button>
+    <button onclick="showSelfcheck()">重新自检</button>
+    <button onclick="closeModal('selfcheckModal')">关闭</button>
+  </div>
+</div></div>
+<div class="modal" id="errorModal"><div class="sheet">
+  <h2>出错了</h2><p id="errorBody" style="white-space:pre-wrap"></p>
+  <p class="muted">把诊断信息复制发给维护者即可定位，不用截图。</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="primary" onclick="copyDiagnostics()">复制诊断信息</button>
+    <button onclick="closeModal('errorModal')">关闭</button>
+  </div>
+</div></div>
+<div class="modal" id="infoModal"><div class="sheet">
+  <h2 id="infoTitle"></h2><div id="infoBody"></div>
+  <div style="margin-top:16px"><button onclick="closeModal('infoModal')">关闭</button></div>
+</div></div>
+<div id="loginOverlay"><div class="loginCard">
+  <h2 id="loginTitle">登录项目台账</h2>
+  <p class="muted" id="loginHint">输入姓名和密码。本地账号防误看误改，数据只存本机。</p>
+  <input id="loginName" placeholder="姓名" autocomplete="username">
+  <input id="loginPass" type="password" placeholder="密码" autocomplete="current-password"
+    onkeydown="if(event.key==='Enter')doLogin()">
+  <button class="primary" id="loginBtn" onclick="doLogin()">登录</button>
+  <p class="err" id="loginErr"></p>
+</div></div>
+<div class="modal" id="settingsModal"><div class="sheet">
+  <h2>账号与主体设置</h2>
+  <div id="settingsBody"></div>
+  <div style="margin-top:16px"><button onclick="closeModal('settingsModal')">关闭</button></div>
+</div></div>
+<div id="filterPanel" role="dialog" aria-label="列筛选"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+let DATA={items:[],subjects:[],categories:[],confidences:[],summary:{},user:null};
+let NEEDS_SETUP=false;
+let subjectTab="", showEnded=false, proposals=[];
+const COLS=[
+ {f:"item_id",label:"事项ID",type:"text",sort:1},
+ {f:"subject",label:"主体",type:"enum",sort:1},
+ {f:"title",label:"事项",type:"text",sort:1},
+ {f:"category",label:"分类",type:"enum",sort:1},
+ {f:"node",label:"当前节点",type:"enum",sort:1},
+ {f:"waiting",label:"等谁",type:"text",sort:1},
+ {f:"next_step",label:"下一步",type:"text"},
+ {f:"shot_time",label:"截图时间",type:"date",sort:1},
+ {f:"days",label:"已过天数",type:"days",sort:1},
+ {f:"confidence",label:"置信",type:"enum",sort:1},
+ {f:"last_update",label:"最后更新",type:"date",sort:1},
+ {f:"owner",label:"负责人",type:"enum",sort:1},
+ {f:"source_group",label:"来源群",type:"text",sort:1},
+ {f:"force_end",label:"强制结束",type:"enum",sort:1},
+ {f:"note",label:"备注",type:"text"}];
+let colFilters={}, sortState=null, panelField=null;
+const colOf=f=>COLS.find(c=>c.f===f);
+const valOf=(i,f)=>f==="days"?(i.days??""):String(i[f]??"");
+function filterDesc(f){
+  const c=colOf(f),v=colFilters[f];if(!v)return "";
+  if(c.type==="text")return c.label+" 含「"+v.kw+"」";
+  if(c.type==="enum")return c.label+"："+v.vals.map(x=>x===""?"（空）":x).join("、");
+  if(c.type==="date")return c.label+" "+(v.from||"…")+" ~ "+(v.to||"…");
+  if(c.type==="days")return c.label+" "+(v.preset?v.preset+"天+":(v.min??"…")+" ~ "+(v.max??"…"));
+  return c.label}
+function passColFilters(i){
+  for(const f in colFilters){const c=colOf(f),v=colFilters[f];
+    if(c.type==="text"){if(!valOf(i,f).toLowerCase().includes(v.kw.toLowerCase()))return false}
+    else if(c.type==="enum"){if(!v.vals.includes(valOf(i,f)))return false}
+    else if(c.type==="date"){const d=valOf(i,f).slice(0,10);
+      if(!d)return false;if(v.from&&d<v.from)return false;if(v.to&&d>v.to)return false}
+    else if(c.type==="days"){const d=i.days;if(d==null)return false;
+      if(v.preset&&d<v.preset)return false;
+      if(v.min!=null&&d<v.min)return false;if(v.max!=null&&d>v.max)return false}}
+  return true}
+function toggleSort(f){
+  if(sortState&&sortState.f===f)sortState.dir*=-1;else sortState={f,dir:1};
+  render()}
+function sortRows(rows){
+  if(!sortState)return rows;const {f,dir}=sortState;
+  const key=i=>f==="days"?(i.days??-1e9):valOf(i,f);
+  return [...rows].sort((a,b)=>{const x=key(a),y=key(b);
+    if(typeof x==="number")return (x-y)*dir;
+    const nx=parseFloat(x),ny=parseFloat(y);
+    if(f==="item_id"&&!isNaN(nx)&&!isNaN(ny)&&nx!==ny)return (nx-ny)*dir;
+    return String(x).localeCompare(String(y),"zh")*dir})}
+function setDensity(d){localStorage.setItem("ledger-density",d);applyDensity()}
+function applyDensity(){const d=localStorage.getItem("ledger-density")||"compact";
+  document.body.classList.toggle("density-comfort",d==="comfort");
+  const a=$("densCompact"),b=$("densComfort");
+  if(a)a.classList.toggle("on",d!=="comfort");if(b)b.classList.toggle("on",d==="comfort")}
+function renderHead(){
+  $("thead").innerHTML=COLS.map(c=>{
+    const on=!!colFilters[c.f];
+    const mark=sortState&&sortState.f===c.f
+      ?` <span class="sortmark">${sortState.dir>0?"▲":"▼"}</span>`:"";
+    const label=c.sort?`<span class="thlabel" title="点击排序" onclick="toggleSort('${c.f}')">${c.label}${mark}</span>`:`<span>${c.label}</span>`;
+    return `<th>${label}<button class="funnel ${on?"on":""}" title="筛选${c.label}"
+      onclick="openFilter(event,'${c.f}')">▽</button></th>`}).join("");
+  const keys=Object.keys(colFilters);
+  $("chips").className="chips"+(keys.length?" show":"");
+  $("chips").innerHTML=keys.map(f=>
+    `<span class="chip">${esc(filterDesc(f))}<button title="清除此列筛选" onclick="clearColFilter('${f}')">✕</button></span>`).join("")
+    +(keys.length?`<button onclick="clearAllFilters()">清除全部筛选</button>
+      <span class="muted" id="rowCount"></span>`:"");
+}
+function clearColFilter(f){delete colFilters[f];if(panelField===f)closeFilter();render()}
+function clearAllFilters(){
+  colFilters={};sortState=null;subjectTab="";showEnded=false;
+  $("kw").value="";$("fcat").value="";$("fconf").value="";$("fstate").value="";
+  closeFilter();render();toast("筛选已清除")}
+function closeFilter(){$("filterPanel").classList.remove("open");panelField=null}
+function openFilter(ev,f){
+  ev.stopPropagation();
+  if(panelField===f){closeFilter();return}
+  panelField=f;const c=colOf(f),v=colFilters[f]||{},panel=$("filterPanel");
+  let body="";
+  if(c.type==="text"){
+    body=`<input type="text" id="fpKw" placeholder="关键词包含…" value="${esc(v.kw||"")}"
+      oninput="setTextFilter('${f}',this.value)">`;
+  }else if(c.type==="enum"){
+    const counts={};DATA.items.forEach(i=>{const x=valOf(i,f);counts[x]=(counts[x]||0)+1});
+    const opts=Object.keys(counts).sort((a,b)=>a.localeCompare(b,"zh"));
+    const sel=new Set(v.vals||[]);
+    body=`<div class="fp-opts">`+opts.map(x=>
+      `<label><input type="checkbox" class="fpOpt" value="${esc(x)}" ${sel.has(x)?"checked":""}
+        onchange="setEnumFilter('${f}')"><span>${esc(x===""?"（空）":x)}</span>
+        <span class="cnt">${counts[x]}</span></label>`).join("")+`</div>
+      <p class="muted">勾选即筛选，可多选；全不勾=不限。</p>`;
+  }else if(c.type==="date"){
+    body=`<label class="muted">起</label><input type="date" id="fpFrom" value="${esc(v.from||"")}"
+      onchange="setDateFilter('${f}')">
+      <label class="muted">止</label><input type="date" id="fpTo" value="${esc(v.to||"")}"
+      onchange="setDateFilter('${f}')">`;
+  }else if(c.type==="days"){
+    body=`<div class="fp-presets">`+[3,7,30].map(n=>
+      `<button class="${v.preset===n?"on":""}" onclick="setDaysPreset('${f}',${n})">${n}天+</button>`).join("")
+      +`<button class="${!v.preset?"on":""}" onclick="setDaysPreset('${f}',0)">不限</button></div>
+      <div class="fp-range"><input type="number" id="fpMin" placeholder="最小" value="${v.min??""}"
+        onchange="setDaysRange('${f}')"><span class="muted">~</span>
+      <input type="number" id="fpMax" placeholder="最大" value="${v.max??""}"
+        onchange="setDaysRange('${f}')"></div>`;
+  }
+  panel.innerHTML=`<h3>${c.label}筛选</h3>${body}
+    <div class="fp-actions"><button class="primary" onclick="closeFilter()">确定</button>
+    <button onclick="clearColFilter('${f}')">清除此列</button></div>`;
+  panel.classList.add("open");
+  const r=ev.currentTarget.getBoundingClientRect();
+  panel.style.top=Math.min(r.bottom+8,innerHeight-80)+"px";
+  panel.style.left=Math.max(8,Math.min(r.left,innerWidth-336))+"px";
+  const inp=panel.querySelector("input[type=text]");if(inp)inp.focus();
+}
+function setTextFilter(f,kw){kw=kw.trim();
+  if(kw)colFilters[f]={kw};else delete colFilters[f];render()}
+function setEnumFilter(f){
+  const vals=[...document.querySelectorAll(".fpOpt:checked")].map(x=>x.value);
+  if(vals.length)colFilters[f]={vals};else delete colFilters[f];render()}
+function setDateFilter(f){
+  const from=$("fpFrom").value,to=$("fpTo").value;
+  if(from||to)colFilters[f]={from,to};else delete colFilters[f];render()}
+function setDaysPreset(f,n){
+  if(n)colFilters[f]={preset:n};else delete colFilters[f];
+  render();const btn=document.querySelector(`#thead .funnel[onclick*="'${f}'"]`);
+  panelField=null;if(btn)btn.click()}
+function setDaysRange(f){
+  const min=$("fpMin").value===""?null:+$("fpMin").value;
+  const max=$("fpMax").value===""?null:+$("fpMax").value;
+  if(min!=null||max!=null)colFilters[f]={min,max};else delete colFilters[f];render()}
+document.addEventListener("click",e=>{
+  if(panelField&&!$("filterPanel").contains(e.target))closeFilter()});
+
+const $=id=>document.getElementById(id);
+const encq=s=>encodeURIComponent(s).replace(/'/g,'%27');
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function showError(msg){$("errorBody").textContent=msg;openModal("errorModal")}
+async function copyDiagnostics(){
+  try{const r=await fetch("/api/diagnostics");const txt=await r.text();
+    try{await navigator.clipboard.writeText(txt);toast("诊断信息已复制，粘贴发给维护者即可")}
+    catch(e){prompt("复制下面诊断信息发给维护者：",txt)}
+  }catch(e){alert("获取诊断失败："+e.message)}}
+async function showSelfcheck(){
+  openModal("selfcheckModal");$("scBody").innerHTML='<p class="muted">正在自检（含联网探测 DeepSeek）…</p>';
+  try{const r=await api("/api/selfcheck");
+    $("scVer").textContent="v"+r.version+" · "+r.time;
+    const icon={pass:"✓ 通过",warn:"⚠ 警告",fail:"✗ 失败"};
+    const cls={pass:"done",warn:"pending",fail:"pending"};
+    $("scBody").innerHTML=`<p>通过 ${r.summary.pass} · 警告 ${r.summary.warn} · 失败 ${r.summary.fail}</p>`
+      +r.checks.map(c=>`<div class="rowline"><span><span class="pill ${cls[c.status]}">${icon[c.status]}</span>
+        <b>${esc(c.name)}</b> <span class="muted">${esc(c.detail)}</span>
+        ${c.fix&&c.status!=="pass"?`<br><span class="warn">建议：${esc(c.fix)}</span>`:""}</span></div>`).join("");
+  }catch(e){$("scBody").innerHTML=`<p class="err">自检失败：${esc(e.message)}</p>`}
+}
+let toastTimer;function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display="none",3200)}
+async function api(path,opt,retries){
+  const method=((opt||{}).method||"GET").toUpperCase();
+  const max=retries??((method==="GET"||method==="PUT")?2:0); // PUT/GET 幂等可自动重试
+  for(let i=0;;i++){
+    try{
+      const r=await fetch(path,{cache:"no-store",...opt});
+      const txt=await r.text();let d={};
+      try{d=txt?JSON.parse(txt):{}}catch(e){throw new Error("本地服务返回异常（HTTP "+r.status+"），请重启工具后刷新页面")}
+      if(r.status===401&&d.auth_required){showLogin(d.needs_setup);
+        throw new Error(d.needs_setup?"请先创建管理员账号":"请先登录")}
+      if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+      return d;
+    }catch(e){
+      const conn=e instanceof TypeError||/load failed|failed to fetch|networkerror/i.test(e.message);
+      if(conn&&i<max){await new Promise(res=>setTimeout(res,700*(i+1)));continue}
+      if(conn){const err=new Error("连不上本地服务（工具可能已关闭、正在重启，或页面是旧标签页）。\n1. 双击「启动台账.command」（更新后双击「更新并重启.command」）\n2. 等浏览器打开新页面\n3. 回到本页再点一次保存——你填的内容还在，不会丢");
+        err.conn=true;throw err}
+      throw e;
+    }
+  }
+}
+function showLogin(setup){
+  NEEDS_SETUP=!!setup;
+  $("loginTitle").textContent=setup?"创建管理员账号":"登录项目台账";
+  $("loginHint").textContent=setup
+    ?"首次使用：创建管理员账号（你本人），现有台账数据不会丢。之后可开通员工账号。"
+    :"输入姓名和密码。本地账号防误看误改，数据只存本机。";
+  $("loginBtn").textContent=setup?"创建并进入":"登录";
+  $("loginOverlay").classList.add("open");
+  setTimeout(()=>$("loginName").focus(),50)}
+async function doLogin(){
+  $("loginErr").textContent="";
+  try{await api(NEEDS_SETUP?"/api/auth/setup":"/api/auth/login",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name:$("loginName").value.trim(),password:$("loginPass").value})});
+    $("loginPass").value="";$("loginOverlay").classList.remove("open");
+    await load();toast("已登录");
+  }catch(e){$("loginErr").textContent=e.message}}
+async function logout(){
+  try{await api("/api/auth/logout",{method:"POST"})}catch(e){}
+  DATA={items:[],subjects:[],categories:[],confidences:[],summary:{},user:null};
+  render();showLogin(false)}
+async function checkAuth(){
+  const st=await api("/api/auth/status");
+  if(st.needs_setup||!st.user){showLogin(st.needs_setup);return false}
+  return true}
+async function load(){DATA=await api("/api/items");
+  const u=DATA.user;
+  $("userChip").textContent=u?`${u.name}（${u.role==="admin"?"管理员":"员工"}）`:"";
+  $("importBtn").style.display=u&&u.role==="admin"?"":"none";$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false)}
+  const keep=(id,opts,all)=>{const v=$(id).value;$(id).innerHTML=`<option value="">${all}</option>`+opts.map(c=>`<option>${esc(c)}</option>`).join("");$(id).value=[...$(id).options].some(o=>o.value===v)?v:""};
+  keep("fcat",DATA.categories,"全部分类");keep("fconf",DATA.confidences,"全部置信状态");
+  render()}
+function render(){
+  applyDensity();
+  renderHead();
+  $("tabs").innerHTML=["",...DATA.subjects].map(x=>{
+    const n=x?DATA.items.filter(i=>i.subject===x).length:DATA.items.length;
+    return `<button class="${subjectTab===x?"on":""}" onclick="subjectTab=decodeURIComponent('${encq(x)}');render()">${esc(x||"全部")} ${n}</button>`}).join("");
+  const kw=$("kw").value.trim(),cat=$("fcat").value,conf=$("fconf").value,state=$("fstate").value;
+  let rows=DATA.items.filter(i=>(!subjectTab||i.subject===subjectTab)
+    &&(!cat||i.category===cat)&&(!conf||i.confidence===conf)
+    &&(!kw||[i.item_id,i.title,i.node,i.waiting,i.subject].join(" ").includes(kw))
+    &&(!state||(state==="active"&&!i.ended)||(state==="ended"&&i.ended)
+      ||(state==="stale"&&!i.ended&&i.days>=3)
+      ||(state==="pending"&&!i.ended&&["待确认","待分类"].includes(i.confidence)))
+    &&passColFilters(i));
+  const s={active:rows.filter(i=>!i.ended).length,ended:rows.filter(i=>i.ended).length,
+    pending:rows.filter(i=>!i.ended&&["待确认","待分类"].includes(i.confidence)).length,
+    stale:rows.filter(i=>!i.ended&&i.days>=3).length};
+  $("summary").innerHTML=[["在办",s.active,""],["已完成",s.ended,""],
+    ["待确认/待分类",s.pending,"warn"],["停滞 3 天+",s.stale,"bad"]]
+    .map(([k,v,c])=>`<div class="stat ${c}"><b>${v??0}</b><span>${k}</span></div>`).join("");
+  const rc=$("rowCount");if(rc)rc.textContent=`显示 ${rows.length} / 共 ${DATA.items.length} 行`;
+  const active=sortRows(rows.filter(i=>!i.ended)),ended=sortRows(rows.filter(i=>i.ended));
+  const showAll=showEnded||state==="ended";
+  const cl=v=>`<span class="clamp">${esc(v)}</span>`;
+  const tr=i=>`<tr class="${i.ended?"ended":""} ${!i.ended&&i.days>=7?"stale7":!i.ended&&i.days>=3?"stale3":""}"
+    onclick="openDrawer(${i.id})"><td class="nowrap" title="${esc(i.item_id)}">${esc(i.item_id)}</td>
+    <td class="nowrap" title="${esc(i.subject)}">${esc(i.subject)}</td>
+    <td class="title" title="${esc(i.title)}">${cl(i.title)}</td>
+    <td class="nowrap" title="${esc(i.category)}">${esc(i.category)}</td>
+    <td title="${esc(i.node)}">${cl(i.node)}</td>
+    <td title="${esc(i.waiting)}">${cl(i.waiting)}</td>
+    <td title="${esc(i.next_step)}">${cl(i.next_step)}</td>
+    <td class="nowrap" title="${esc(i.shot_time)}">${esc(i.shot_time)}</td>
+    <td class="days nowrap">${i.days??""}</td>
+    <td class="nowrap"><span class="pill ${i.confidence!=="已确认"?"pending":""}">${esc(i.confidence)}</span></td>
+    <td class="nowrap" title="${esc(i.last_update)}">${esc(i.last_update)}</td>
+    <td class="nowrap" title="${esc(i.owner)}">${esc(i.owner)}</td>
+    <td title="${esc(i.source_group)}">${cl(i.source_group)}</td>
+    <td class="nowrap">${i.force_end==="结束"?'<span class="pill done">结束</span>':""}</td>
+    <td title="${esc(i.note)}">${cl(i.note)}</td></tr>`;
+  $("tbody").innerHTML=active.map(tr).join("")+(showAll?ended.map(tr).join(""):"")
+    ||'<tr><td colspan="15"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建、导入 Excel 台账，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
+  $("foldbar").innerHTML=ended.length?`<span>已完成 ${ended.length} 条${showAll?"（已展开，事项列标绿）":"（已折叠）"}</span>`
+    +(state==="ended"?"":`<button onclick="showEnded=!showEnded;render()">${showAll?"收起已完成":"展开已完成"}</button>`):"";
+}
+const FIELDS=[["item_id","事项ID"],["subject","主体"],["title","事项"],["category","分类"],
+["node","当前节点","area"],["waiting","等谁"],["next_step","下一步","area"],["shot_time","截图时间"],
+["owner","负责人"],["source_group","来源群"],["confidence","置信状态"],
+["evidence","依据原话","area"],["note","备注","area"]];
+function openDrawer(id){
+  const it=id?DATA.items.find(i=>i.id===id)
+    :{confidence:"待确认",force_end:"",owner:DATA.user?DATA.user.name:"",
+       subject:(DATA.user&&DATA.user.subjects&&DATA.user.subjects[0])||DATA.subjects[0]||""};
+  const opts=(list,val)=>list.map(x=>`<option ${x===val?"selected":""}>${esc(x)}</option>`).join("");
+  $("drawer").innerHTML=`<h2>${id?"编辑事项":"新建事项"}</h2>`+FIELDS.map(([f,label,type])=>{
+    let input;
+    if(f==="category")input=`<select id="d_${f}"><option value=""></option>${opts(DATA.categories,it[f])}</select>`;
+    else if(f==="confidence")input=`<select id="d_${f}">${opts(DATA.confidences,it[f]||"待确认")}</select>`;
+    else if(f==="subject"){const subs=[...DATA.subjects];
+      if(it[f]&&!subs.includes(it[f]))subs.push(it[f]);
+      input=`<select id="d_${f}">${opts(subs,it[f])}</select>`}
+    else if(type==="area")input=`<textarea id="d_${f}">${esc(it[f])}</textarea>`;
+    else input=`<input id="d_${f}" value="${esc(it[f])}" ${f==="shot_time"?'placeholder="2026-12-31 09:30"':""}>`;
+    return `<div class="field"><label>${label}</label>${input}</div>`}).join("")
+   +`<div class="field switch"><input type="checkbox" id="d_force_end" style="width:auto"
+      ${it.force_end==="结束"?"checked":""}><label for="d_force_end" style="margin:0">强制结束（完结标绿折叠）</label></div>
+     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
+     <button class="primary" onclick="saveItem(${id||"null"})">保存</button>
+     <button onclick="closeDrawer()">取消</button>
+     ${id?`<button style="color:var(--redtext)" onclick="deleteItem(${id})">删除</button>`:""}</div>`;
+  $("drawer").classList.add("open");
+}
+function closeDrawer(){$("drawer").classList.remove("open")}
+async function saveItem(id){
+  const body={};FIELDS.forEach(([f])=>body[f]=$("d_"+f).value.trim());
+  if(!body.title)return alert("事项不能为空");
+  if(!body.subject)return alert("主体不能为空");
+  body.force_end=$("d_force_end").checked?"结束":"";
+  try{await api(id?"/api/items/"+id:"/api/items",
+    {method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    closeDrawer();await load();toast("已保存")}catch(e){showError("保存失败："+e.message)}
+}
+async function deleteItem(id){if(!confirm("删除这条事项？删除前会自动备份数据库。"))return;
+  try{await api("/api/items/"+id,{method:"DELETE"});closeDrawer();await load();toast("已删除")}
+  catch(e){showError("删除失败："+e.message)}}
+function openModal(id){$(id).classList.add("open")}
+function closeModal(id){$(id).classList.remove("open")}
+async function loadProposalFile(input){const f=input.files[0];if(f)$("proposalText").value=await f.text()}
+function renderPreview(preview,boxId,applyFn){
+    if(!preview.length){$(boxId).innerHTML='<p class="muted">没有识别出提案，请检查内容后重试。</p>';return}
+    $(boxId).innerHTML=preview.map((p,i)=>`<label class="rowline">
+      <input type="checkbox" class="psel" data-box="${boxId}" value="${i}" checked>
+      <span><span class="pill ${p.kind==="create"?"pending":"done"}">${p.kind==="create"?"新建":"更新"}</span>
+      <b>${esc(p.record.item_id)} ${esc(p.record.title)}</b>
+      <span class="muted">${esc(p.record.subject)} · ${esc(p.record.category)} · 等 ${esc(p.record.waiting)}</span><br>
+      ${p.existing_node?`<span class="muted">原节点：${esc(p.existing_node)} → </span>`:""}${esc(p.record.node)}
+      ${p.warn?`<br><span class="warn">${esc(p.warn)}</span>`:""}</span></label>`).join("")
+      +`<button class="primary" style="margin-top:12px" onclick="${applyFn}()">确认落账（勾选项）</button>`;
+}
+async function previewInto(textId,boxId,applyFn){
+  try{proposals=JSON.parse($(textId).value);
+    if(!Array.isArray(proposals))proposals=proposals.proposals||[];
+    const {preview}=await api("/api/proposals/preview",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({proposals})});
+    renderPreview(preview,boxId,applyFn);
+  }catch(e){showError("提案解析/预览失败："+e.message)}
+}
+function previewProposals(){previewInto("proposalText","proposalPreview","applyProposals")}
+async function applyProposals(inboxNames,boxId){
+  const box=boxId||(inboxNames&&inboxNames.length?"inboxProposalPreview":"proposalPreview");
+  const selected=[...document.querySelectorAll(`.psel[data-box="${box}"]:checked`)].map(x=>+x.value);
+  if(!selected.length)return alert("没有勾选任何提案");
+  let r;try{r=await api("/api/proposals/apply",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({proposals,selected,inbox_names:inboxNames||[]})})}
+  catch(e){return showError("落账失败："+e.message)}
+  closeModal("proposalModal");closeModal("inboxModal");await load();
+  toast(`已落账：新建 ${r.created}、更新 ${r.updated}${r.inbox_done&&r.inbox_done.length?`，${r.inbox_done.length} 张截图已归档`:""}${r.backup?"（已备份）":""}`);
+}
+/* ---- 账号与主体设置 ---- */
+let SETTINGS={users:[],subjects:[]};
+async function openSettings(){
+  openModal("settingsModal");
+  const u=DATA.user,admin=u&&u.role==="admin";
+  let usersHtml="",subjectsHtml="";
+  if(admin){
+    try{SETTINGS=await api("/api/users")}catch(e){return showError(e.message)}
+    usersHtml=`<h3>员工账号</h3>`+SETTINGS.users.map(x=>`
+      <div class="setrow"><b>${esc(x.name)}</b>
+      <span class="pill ${x.role==="admin"?"done":""}">${x.role==="admin"?"管理员":"员工"}</span>
+      <span class="pill ${x.active?"done":"pending"}">${x.active?"启用":"已停用"}</span>
+      <span class="muted">分配主体：</span><span class="subchecks">
+      ${SETTINGS.subjects.map(sub=>`<label><input type="checkbox"
+        ${x.subjects.includes(sub)?"checked":""}
+        onchange="setUserSubjects(${x.id},this)"> ${esc(sub)}</label>`).join("")}</span>
+      <span style="flex:1"></span>
+      <button onclick="resetUserPass(${x.id},'${encq(x.name)}')">重置密码</button>
+      ${x.id!==u.id?`<button onclick="toggleUser(${x.id},${x.active?0:1})">${x.active?"停用":"启用"}</button>`:""}
+      </div>`).join("")
+      +`<div class="setrow"><input type="text" id="nuName" placeholder="新员工姓名">
+        <input type="text" id="nuPass" placeholder="初始密码（至少4位）">
+        <select id="nuRole"><option value="employee">员工</option><option value="admin">管理员</option></select>
+        <button class="primary" onclick="createUser()">开通账号</button></div>
+        <p class="muted">员工只看负责人=自己、或被分配主体的事项；只能改自己的事项。开通后在上方勾选分配主体。</p>`;
+    subjectsHtml=`<h3>主体管理</h3>`+SETTINGS.subjects.map(sub=>{
+      const n=DATA.items.filter(i=>i.subject===sub).length;
+      return `<div class="setrow"><b>${esc(sub)}</b><span class="muted">${n} 条事项</span>
+      <span style="flex:1"></span>
+      <button onclick="renameSubjectUI(decodeURIComponent('${encq(sub)}'))">改名</button>
+      <button style="color:var(--redtext)" onclick="deleteSubjectUI(decodeURIComponent('${encq(sub)}'))">删除</button></div>`}).join("")
+      +`<div class="setrow"><input type="text" id="nsName" placeholder="新主体名">
+        <button class="primary" onclick="addSubjectUI()">新增主体</button></div>
+        <p class="muted">改名同步更新已有事项和员工分配；有事项的主体不能删，先迁移或改名。标签、筛选、下拉、导出分表自动跟随。</p>`
+      +`<h3>工具更新</h3><div class="setrow"><input type="text" id="updUrl" style="flex:1;min-width:280px" placeholder="更新源 version.json 地址（https）">
+        <button onclick="saveUpdateUrl()">保存更新源</button>
+        <button class="primary" onclick="checkUpdateUI(true)">检查更新</button></div>
+        <p class="muted">有新版时顶部「检查更新」出现红点，点它确认后自动下载、备份、覆盖并重启，页面自动刷新即新版；数据、API key、账号、截图全保留。</p>`;
+  }else{
+    subjectsHtml=`<h3>主体</h3><p class="muted">你可见主体：${esc(DATA.subjects.join("、")||"无")}。主体增删改由管理员操作。</p>`;
+  }
+  $("settingsBody").innerHTML=usersHtml+subjectsHtml
+    +`<h3>修改我的密码</h3><div class="setrow">
+      <input type="password" id="oldPass" placeholder="原密码" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">
+      <input type="password" id="newPass" placeholder="新密码（至少4位）" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">
+      <button onclick="changeMyPass()">修改密码</button></div>
+      <p class="muted">边界：本地账号防误看误改，不是强安全；数据文件在本机，员工在自己电脑用同一工具时账号各自本地，汇总走导出合并。</p>`;
+  fillUpdateUrl();
+}
+async function refreshSettings(){await load();await openSettings()}
+async function fillUpdateUrl(){try{const c=await api("/api/ai/config");const el=$("updUrl");if(el)el.value=c.update_url||""}catch(e){}}
+async function saveUpdateUrl(){
+  try{await api("/api/ai/config",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({update_url:$("updUrl").value.trim()})});toast("更新源已保存")}
+  catch(e){showError("保存失败："+e.message)}}
+async function createUser(){
+  try{await api("/api/users",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name:$("nuName").value.trim(),password:$("nuPass").value,
+      role:$("nuRole").value,subjects:[]})});
+    toast("账号已开通");await refreshSettings()}
+  catch(e){showError("开通失败："+e.message)}}
+async function toggleUser(id,active){
+  try{await api("/api/users/"+id,{method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({active:!!active})});await refreshSettings()}
+  catch(e){showError(e.message)}}
+async function resetUserPass(id,nameEnc){
+  const name=decodeURIComponent(nameEnc);
+  const pw=prompt(`给「${name}」设置新密码（至少4位）：`);if(!pw)return;
+  try{await api("/api/users/"+id,{method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({password:pw})});toast("密码已重置，该账号需重新登录")}
+  catch(e){showError(e.message)}}
+async function setUserSubjects(id,cb){
+  const row=cb.closest(".setrow");
+  const subs=[...row.querySelectorAll(".subchecks input:checked")]
+    .map(x=>x.parentElement.textContent.trim());
+  try{await api("/api/users/"+id,{method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({subjects:subs})});toast("分配主体已更新")}
+  catch(e){showError(e.message)}}
+async function addSubjectUI(){
+  try{await api("/api/subjects",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name:$("nsName").value.trim()})});
+    toast("主体已新增");await refreshSettings()}
+  catch(e){showError(e.message)}}
+async function renameSubjectUI(old){
+  const name=prompt(`主体「${old}」改名为：`,old);if(!name||name===old)return;
+  try{const r=await api("/api/subjects",{method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({old,new:name.trim()})});
+    toast(`已改名，同步 ${r.updated_items} 条事项`);await refreshSettings()}
+  catch(e){showError(e.message)}}
+async function deleteSubjectUI(name){
+  if(!confirm(`删除主体「${name}」？有事项时会拒绝。`))return;
+  try{await api("/api/subjects",{method:"DELETE",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name})});toast("主体已删除");await refreshSettings()}
+  catch(e){showError(e.message)}}
+async function changeMyPass(){
+  try{await api("/api/auth/password",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({old_password:$("oldPass").value,new_password:$("newPass").value})});
+    $("oldPass").value=$("newPass").value="";toast("密码已修改")}
+  catch(e){showError(e.message)}}
+
+/* ---- 工具内一键更新 ---- */
+let UPD=null;
+async function checkUpdateUI(manual){
+  try{
+    UPD=await api("/api/update/check");
+    $("updDot").style.display=UPD.has_update?"block":"none";
+    if(UPD.has_update){
+      if(confirm("发现新版 v"+UPD.latest+"（当前 v"+UPD.current+"）"+(UPD.notes?"\n"+UPD.notes:"")+"\n\n点确定立即更新：自动备份后覆盖重启，页面自动刷新。数据、key、账号全保留。")){
+        await applyUpdateUI();
+      }
+    }else if(manual){toast("已是最新版 v"+UPD.current)}
+  }catch(e){if(manual)showError("检查更新失败："+e.message)}
+}
+async function applyUpdateUI(){
+  const btn=$("updateBtn");btn.disabled=true;btn.textContent="更新中…";
+  try{
+    const r=await api("/api/update/apply",{method:"POST"});
+    if(!r.updated){toast(r.message||"已是最新版");btn.disabled=false;btn.textContent="检查更新";return}
+    btn.textContent="重启中，等待新版…";
+    const target=r.to;
+    for(let i=0;i<60;i++){
+      await new Promise(res=>setTimeout(res,1000));
+      try{
+        const v=await (await fetch("/api/version",{cache:"no-store"})).json();
+        if(v.version===target){toast("已更新到 v"+target+"，正在刷新");location.reload();return}
+      }catch(e){}
+    }
+    showError("更新已写入但服务重启超时：请双击「启动台账.command」后刷新页面，数据未丢。");
+  }catch(e){btn.disabled=false;btn.textContent="检查更新";showError("更新失败（已回滚，数据未动）："+e.message)}
+}
+/* ---- 数据引入 ---- */
+let INBOX={pending:[],done_count:0,ocr_available:false};
+async function openInbox(){openModal("inboxModal");await loadInbox();await loadAiConfig()}
+async function loadAiConfig(){
+  try{const c=await api("/api/ai/config");
+    $("aiModel").value=c.model;$("aiBase").value=c.base_url;
+    $("aiCfgState").textContent=c.configured?`（已配置 key …${c.key_tail}）`:"（未配置 key）";
+  }catch(e){}
+}
+async function saveAiConfig(){
+  try{const c=await api("/api/ai/config",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({api_key:$("aiKey").value.trim(),
+      model:$("aiModel").value.trim(),base_url:$("aiBase").value.trim()})});
+    $("aiKey").value="";await loadAiConfig();
+    toast(c.configured?`AI 设置已保存（key …${c.key_tail}）`:"已保存，但还没填 key");
+  }catch(e){showError("保存失败："+e.message)}
+}
+async function clearAiKey(){
+  if(!confirm("清除已保存的 API key？"))return;
+  await api("/api/ai/config",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({clear_key:true})});
+  await loadAiConfig();toast("key 已清除");
+}
+async function aiRecognize(){
+  const names=selectedInbox(),text=$("inboxText").value.trim();
+  if(!names.length&&!text)return alert("先放入截图或粘贴聊天文字");
+  const btn=$("aiBtn");btn.disabled=true;btn.textContent="AI 识别中…";
+  $("aiStatus").textContent="正在发 DeepSeek 识别，稍等";
+  try{const r=await api("/api/ai/recognize",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({names,text})});
+    proposals=r.proposals;
+    $("inboxProposalText").value=JSON.stringify(r.proposals,null,2);
+    renderPreview(r.preview,"inboxProposalPreview","applyInboxProposals");
+    $("aiStatus").textContent=`识别完成：${r.proposals.length} 条提案，核对后勾选落账`;
+    $("inboxProposalPreview").scrollIntoView({behavior:"smooth"});
+  }catch(e){$("aiStatus").textContent="";showError("AI 识别失败："+e.message)}
+  finally{btn.disabled=false;btn.textContent="AI 识别生成提案"}
+}
+async function loadInbox(){
+  INBOX=await api("/api/inbox");
+  $("inboxList").innerHTML=(INBOX.pending.length?
+    `<p class="muted">待处理截图 ${INBOX.pending.length} 张（已处理归档 ${INBOX.done_count} 张）</p>
+     <div class="thumbs">`+INBOX.pending.map(p=>`<div class="thumb">
+      <img src="/inbox/${encodeURIComponent(p.name)}" onclick="window.open(this.src)">
+      <div class="meta"><label><input type="checkbox" class="inboxSel" value="${esc(p.name)}" checked>
+      ${esc(p.name)}</label><br>${esc(p.mtime)} · ${Math.round(p.size/1024)} KB</div>
+      <div class="ops">
+        ${INBOX.ocr_available?`<button onclick="ocrInbox(decodeURIComponent('${encq(p.name)}'))">OCR 预览</button>`:""}
+        <button onclick="doneInbox([decodeURIComponent('${encq(p.name)}')])">标记已处理</button>
+        <button style="color:var(--redtext)" onclick="deleteInbox([decodeURIComponent('${encq(p.name)}')])">删除</button>
+      </div></div>`).join("")+"</div>"
+    :`<p class="muted">暂无待处理截图（已处理归档 ${INBOX.done_count} 张）。</p>`);
+}
+async function uploadInboxFiles(files){
+  const imgs=[...files].filter(f=>f.type.startsWith("image/"));
+  if(!imgs.length)return;
+  try{for(const f of imgs)
+    await api("/api/inbox/upload?name="+encodeURIComponent(f.name),
+      {method:"POST",body:await f.arrayBuffer()});
+  await loadInbox();toast(`已存入 ${imgs.length} 张截图到 inbox/`)}
+  catch(e){showError("截图上传失败："+e.message)}
+}
+async function deleteInbox(names){
+  if(!confirm("删除这张截图？"))return;
+  try{await api("/api/inbox/delete",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({names})});await loadInbox()}
+  catch(e){showError("删除截图失败："+e.message)}
+}
+async function doneInbox(names){
+  try{await api("/api/inbox/done",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({names})});await loadInbox();toast("已移到 inbox/done/")}
+  catch(e){showError("归档截图失败："+e.message)}
+}
+async function ocrInbox(name){
+  try{const r=await api("/api/inbox/ocr",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({name})});
+    $("inboxText").value=($("inboxText").value+"\n"+r.text).trim();
+    toast("OCR 文字已填入文本框");
+  }catch(e){showError("OCR 失败："+e.message)}
+}
+const selectedInbox=()=>[...document.querySelectorAll(".inboxSel:checked")].map(x=>x.value);
+async function copyTask(){
+  const names=selectedInbox(),text=$("inboxText").value.trim();
+  if(!names.length&&!text)return alert("先放入截图或粘贴聊天文字");
+  const r=await api("/api/inbox/task",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({names,text})});
+  $("taskText").value=r.task;
+  try{await navigator.clipboard.writeText(r.task);toast("任务单已复制，粘贴发给 Marvis")}
+  catch(e){$("taskText").select();document.execCommand("copy");
+    toast("任务单已生成并尝试复制，可手动全选复制")}
+}
+function previewInboxProposals(){
+  previewInto("inboxProposalText","inboxProposalPreview","applyInboxProposals")}
+function applyInboxProposals(){applyProposals(selectedInbox(),"inboxProposalPreview")}
+const dz=$("dropzone");
+dz.onclick=()=>$("inboxFiles").click();
+["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev,e=>{
+  e.preventDefault();dz.classList.add("over")}));
+["dragleave","drop"].forEach(ev=>dz.addEventListener(ev,e=>{
+  e.preventDefault();dz.classList.remove("over")}));
+dz.addEventListener("drop",e=>uploadInboxFiles(e.dataTransfer.files));
+document.addEventListener("paste",e=>{
+  if(!$("inboxModal").classList.contains("open"))return;
+  const imgs=[...(e.clipboardData||{}).items||[]]
+    .filter(i=>i.type.startsWith("image/")).map(i=>i.getAsFile()).filter(Boolean);
+  if(imgs.length){e.preventDefault();uploadInboxFiles(imgs)}
+});
+async function importExcel(input){
+  const f=input.files[0];if(!f)return;
+  if(!confirm("导入将替换当前全部台账数据（导入前自动备份）。继续？")){input.value="";return}
+  try{const r=await api("/api/import-excel",{method:"POST",body:await f.arrayBuffer()});
+    await load();toast(`导入完成：${r.items} 行（结束 ${r.ended}）、历史 ${r.history} 行`);
+  }catch(e){showError("导入失败："+e.message)}input.value="";
+}
+async function showHistory(){
+  const {history}=await api("/api/history");
+  $("infoTitle").textContent=`历史记录（${history.length} 条，只追加）`;
+  $("infoBody").innerHTML=history.map(h=>`<div class="rowline"><span>
+    <b>${esc(h.time)}</b> <span class="pill">${esc(h.item_id)}</span> ${esc(h.node_change)}<br>
+    <span class="muted">${esc(h.evidence)} · ${esc(h.operator)} · ${esc(h.source_group)}</span></span></div>`).join("")
+    ||'<p class="muted">暂无历史。</p>';
+  openModal("infoModal");
+}
+async function showValidate(){
+  const v=await api("/api/validate");
+  const sec=(t,rows,fn)=>`<h3>${t}（${rows.length}）</h3>`+(rows.length?rows.map(fn).join(""):'<p class="muted">无</p>');
+  $("infoTitle").textContent=`校验报告（共 ${v.total} 行，结束 ${v.ended}）`;
+  $("infoBody").innerHTML=
+    sec("问题",v.issues,i=>`<div class="rowline"><span><span class="pill pending">${esc(i.type)}</span>
+      <b>${esc(i.item)}</b> <span class="muted">${esc(i.detail)}</span></span></div>`)
+    +sec("待确认/待分类（在办）",v.pending,i=>`<div class="rowline"><span><b>${esc(i.item)}</b>
+      <span class="muted">${esc(i.confidence)} · 等 ${esc(i.waiting)}</span></span></div>`)
+    +sec("停滞 3 天+（在办）",v.stale,i=>`<div class="rowline"><span><b>${esc(i.item)}</b>
+      <span class="${i.days>=7?"err":"warn"}">${i.days} 天</span>
+      <span class="muted">等 ${esc(i.waiting)} · ${esc(i.next_step)}</span></span></div>`);
+  openModal("infoModal");
+}
+document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{
+  if(e.target===m)m.classList.remove("open")}));
+document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;
+  document.querySelectorAll(".modal.open").forEach(m=>m.classList.remove("open"));closeDrawer();closeFilter()});
+checkAuth().then(ok=>{if(ok)return load()}).catch(e=>{
+  if(!/请先/.test(e.message))document.body.insertAdjacentHTML("beforeend",
+  `<p class="err" style="padding:20px">加载失败：${esc(e.message)}</p>`)});
+</script></body></html>

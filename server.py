@@ -1,0 +1,1786 @@
+#!/usr/bin/env python3
+"""本地网页版项目台账工具。只监听 127.0.0.1，数据存同目录 ledger.db (SQLite)。
+依赖：Python 3.9+ 标准库 + openpyxl（仅 Excel 导入/导出需要）。
+启动：python3 server.py [--port 8765] [--no-browser]
+"""
+import argparse, base64, io, zipfile, hashlib, hmac, platform, secrets, socket, ssl, json, mimetypes, os, re, shutil, sqlite3, subprocess, sys, threading, traceback, urllib.error, urllib.request, webbrowser
+from collections import deque
+from datetime import datetime, date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs, unquote
+
+VERSION = "1.8.0"
+BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
+DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
+CONFIG_PATH = Path(os.environ.get("LEDGER_CONFIG", BASE / "config.json"))
+BACKUP_DIR = BASE / "backups"
+INBOX_DIR = BASE / "inbox"
+DONE_DIR = INBOX_DIR / "done"
+IMG_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+AI_DEFAULTS = {"model": "deepseek-flash", "base_url": "https://api.deepseek.com"}
+AI_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+AI_MAX_IMAGES = 10
+SELFCHECK_PATH = BASE / "last-selfcheck.json"
+DIAG_LOG_PATH = BASE / "diagnostics.log"
+SERVER_PORT = None
+HTTP_SERVER = None
+# 工具内一键更新：固定更新源（manifest version.json）。发版时把 version.json 与 web-ledger.zip
+# 放到该仓库根目录覆盖同名文件即可；设置页可改 update_url。
+DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/lsy959697/progress-tool/main/version.json"
+RUNTIME_SKIP = {"ledger.db", "config.json", "inbox", "backups", "diagnostics.log",
+                "last-selfcheck.json", "__pycache__", "_import.xlsx", "项目台账-导出.xlsx"}
+RECENT_ERRORS = deque(maxlen=20)
+_DIAG_LOCK = threading.Lock()
+
+
+def redact(text):
+    """诊断信息脱敏：去掉 API key / Bearer / 长令牌，绝不带业务数据。"""
+    t = str(text or "")
+    t = re.sub(r"sk-[A-Za-z0-9_\-]{8,}", "sk-***", t)
+    t = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9_\-\.]{8,}", r"\1***", t)
+    t = re.sub(r"(?i)(api[_-]?key[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]+", r"\1***", t)
+    return t[:500]
+
+
+def record_error(where, exc):
+    entry = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+             "where": str(where), "type": type(exc).__name__,
+             "message": redact(str(exc))}
+    with _DIAG_LOCK:
+        RECENT_ERRORS.append(entry)
+        try:
+            with open(DIAG_LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+    return entry
+
+
+def _import_expat():
+    import xml.parsers.expat  # noqa
+    return True
+
+
+def _check(name, status, detail, fix=""):
+    return {"name": name, "status": status, "detail": redact(detail), "fix": fix}
+
+
+def check_deepseek_reachable(base_url=None, timeout=8):
+    """不带 key 只测 TLS/HTTP 可达：401 也算通。区分证书/网络/正常。"""
+    cfg = load_config() if base_url is None else {"base_url": base_url}
+    url = cfg["base_url"].rstrip("/") + "/models"
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return _check("DeepSeek 接口连通性", "pass",
+                          f"{url} 可达（HTTP {resp.status}）")
+    except urllib.error.HTTPError as e:
+        return _check("DeepSeek 接口连通性", "pass",
+                      f"{url} 可达（HTTP {e.code}，未带 key 属正常）")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        reason = str(getattr(e, "reason", e))
+        if "CERTIFICATE_VERIFY_FAILED" in reason or "self-signed" in reason.lower():
+            curl = shutil.which("curl")
+            return _check("DeepSeek 接口连通性", "warn",
+                          "证书校验失败（公司网络代理证书？）：" + reason[:160],
+                          "工具识别时会自动改走系统 curl（钥匙串信任）"
+                          + ("，本机有 curl，可用。" if curl else "，但本机没找到 curl，请联系 IT 或换网络。"))
+        return _check("DeepSeek 接口连通性", "fail",
+                      "网络不通：" + reason[:160],
+                      "检查网络/代理/VPN 后点「自检」重试；离线时可用手动任务单。")
+    except Exception as e:
+        return _check("DeepSeek 接口连通性", "fail", f"探测异常：{e}",
+                      "点「复制诊断信息」发给维护者。")
+
+
+def run_selfcheck(port=None, network=True):
+    checks = []
+    checks.append(_check("工具版本", "pass",
+                         f"v{VERSION} · {platform.system()} {platform.release()} · {platform.machine()}"))
+    v = sys.version_info
+    checks.append(_check("Python 版本", "pass" if v >= (3, 9) else "fail",
+                         f"{v.major}.{v.minor}.{v.micro}（{sys.executable}）",
+                         "" if v >= (3, 9) else "Python 太旧，请装 python.org 官方 3.11+ 后重启工具。"))
+    try:
+        _import_expat()
+        checks.append(_check("XML 组件 expat", "pass", "可导入（Excel 解析需要）"))
+    except Exception as e:
+        checks.append(_check("XML 组件 expat", "fail", f"缺失：{e}",
+                             "当前 Python 不完整。用启动台账.command 启动（会自动挑系统 Python），"
+                             "或装 python.org 官方版后重启。"))
+    try:
+        import openpyxl
+        where = "vendor 内置" if str(BASE / "vendor") in str(getattr(openpyxl, "__file__", "")) else "系统安装"
+        checks.append(_check("Excel 组件 openpyxl", "pass",
+                             f"{openpyxl.__version__}（{where}）"))
+    except Exception as e:
+        checks.append(_check("Excel 组件 openpyxl", "fail", f"导入失败：{e}",
+                             "重新解压完整新版 zip（vendor 目录别删），再启动。"))
+    try:
+        import certifi
+        checks.append(_check("证书库 certifi", "pass", "内置可用"))
+    except Exception as e:
+        checks.append(_check("证书库 certifi", "warn", f"不可用：{e}",
+                             "重新解压完整新版 zip；公司代理证书场景工具还会自动走系统 curl。"))
+    # SQLite 可写（临时库，不碰真实数据）
+    try:
+        probe = BASE / ".selfcheck-probe.db"
+        conn = sqlite3.connect(probe)
+        conn.execute("CREATE TABLE t(x)"); conn.execute("INSERT INTO t VALUES(1)")
+        conn.commit(); conn.close(); probe.unlink(missing_ok=True)
+        checks.append(_check("SQLite 可写", "pass", f"数据目录可写：{BASE}"))
+    except Exception as e:
+        checks.append(_check("SQLite 可写", "fail", f"{e}",
+                             "把工具文件夹移到桌面/文稿等可写位置，别放在只读目录或压缩包里直接运行。"))
+    for label, d in (("截图收件箱 inbox", INBOX_DIR), ("备份目录 backups", BACKUP_DIR)):
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            t = d / ".write-test"; t.write_text("ok"); t.unlink()
+            checks.append(_check(label, "pass", str(d)))
+        except Exception as e:
+            checks.append(_check(label, "fail", f"{e}",
+                                 "检查文件夹权限，或把工具移到可写位置后重启。"))
+    p = port or SERVER_PORT
+    if p:
+        try:
+            with socket.create_connection(("127.0.0.1", p), timeout=2):
+                checks.append(_check("本地端口", "pass", f"127.0.0.1:{p} 正在监听"))
+        except OSError as e:
+            checks.append(_check("本地端口", "warn", f"127.0.0.1:{p} 未监听：{e}",
+                                 "若页面能打开可忽略；打不开就关掉旧终端窗口重新双击启动。"))
+    else:
+        checks.append(_check("本地端口", "warn", "服务尚未监听（启动自检阶段）",
+                             "启动后在界面点「自检」可复查。"))
+    cfg = load_config()
+    if cfg.get("api_key"):
+        checks.append(_check("AI 配置", "pass",
+                             f"已配置 key（…{cfg['api_key'][-4:]}），模型 {cfg['model']}"))
+    else:
+        checks.append(_check("AI 配置", "warn", "未配置 DeepSeek API key",
+                             "数据引入页展开「AI 设置」填 key；不填可用手动任务单。"))
+    if network:
+        checks.append(check_deepseek_reachable(cfg.get("base_url")))
+    else:
+        checks.append(_check("DeepSeek 接口连通性", "warn", "本次跳过联网探测",
+                             "在界面点「自检」会联网探测。"))
+    result = {"version": VERSION,
+              "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+              "checks": checks,
+              "summary": {st: sum(1 for c in checks if c["status"] == st)
+                          for st in ("pass", "warn", "fail")}}
+    try:
+        SELFCHECK_PATH.write_text(json.dumps(result, ensure_ascii=False, indent=2),
+                                  encoding="utf-8")
+    except OSError:
+        pass
+    return result
+
+
+def print_selfcheck(result):
+    icon = {"pass": "✓", "warn": "⚠", "fail": "✗"}
+    print(f"—— 启动自检 v{VERSION} ——", flush=True)
+    for c in result["checks"]:
+        print(f"{icon.get(c['status'],'?')} {c['name']}：{c['detail']}"
+              + (f"｜建议：{c['fix']}" if c["fix"] and c["status"] != "pass" else ""),
+              flush=True)
+    sm = result["summary"]
+    print(f"自检结果：通过 {sm['pass']}，警告 {sm['warn']}，失败 {sm['fail']}"
+          "（详情存 last-selfcheck.json，界面点「自检」可看）", flush=True)
+
+
+def diagnostics_text(network=True):
+    try:
+        result = run_selfcheck(network=network)
+    except Exception as e:
+        result = {"checks": [], "summary": {}}
+        record_error("diagnostics", e)
+    lines = [f"项目台账诊断信息 v{VERSION}",
+             f"时间：{datetime.now():%Y-%m-%d %H:%M:%S}",
+             f"系统：{platform.platform()}",
+             f"Python：{sys.version.split()[0]}（{sys.executable}）",
+             f"工具目录：{BASE}", "", "自检："]
+    for c in result["checks"]:
+        lines.append(f"[{c['status']}] {c['name']}：{c['detail']}"
+                     + (f"｜建议：{c['fix']}" if c["fix"] else ""))
+    lines += ["", f"最近错误（{len(RECENT_ERRORS)} 条，已脱敏）："]
+    for e in RECENT_ERRORS:
+        lines.append(f"{e['time']} [{e['where']}] {e['type']}: {e['message']}")
+    if not RECENT_ERRORS:
+        lines.append("（无）")
+    return redact("\n".join(lines))
+
+
+COLUMNS = ["事项ID","主体","事项","分类","当前节点","等谁","下一步","截图时间","已过天数",
+           "强制结束","负责人","来源群","置信状态","依据原话","最后更新","备注"]
+# DB 字段（已过天数实时计算，不落库）
+FIELDS = ["item_id","subject","title","category","node","waiting","next_step","shot_time",
+          "force_end","owner","source_group","confidence","evidence","last_update","note"]
+FIELD_OF = dict(zip([c for c in COLUMNS if c != "已过天数"], FIELDS))
+HISTORY_COLS = ["时间","事项ID","节点变化","依据原话","操作人","来源群"]
+HISTORY_FIELDS = ["time","item_id","node_change","evidence","operator","source_group"]
+
+CATEGORIES = ["立项盖章","协议签署","到款","开票","到款开票","劳务支付","会务",
+              "供应商付款","材料审核","归档","临时工作"]
+CONFIDENCES = ["待确认","已确认","待分类"]
+DEFAULT_SUBJECTS = ["中卫","检验","益研"]
+
+RULES = [
+    "事项ID 只用项目编号（如 1899），不带分类后缀，逐行重复填、不合并单元格；无编号留空标待分类，不猜。",
+    "等谁 以群消息中实际点名的人为准；球在我方填「我方」。",
+    "截图时间填消息日期；已过天数按截图时间起算到今天，自动计算。",
+    "分类按实际动作判，不按文件类型；劳务与会务必须分行；同笔到款+开票合并一行，分类填「到款开票」。",
+    "我方回复「收到」即视为已收到；未回复但已截图，同样以截图为证视为已收到。节点以最新为准。",
+    "劳务事项以付款回单为完结标志；无回单一律未完结。",
+    "编号一致优先：回复文件编号不同，不更新当前行。",
+    "强制结束只有留空=在办、「结束」=完结；完成=结束=事项列标绿=折叠收起=不再催办，唯一判定源本列，禁止手工涂色。",
+    "新行置信状态一律「待确认」，用户确认才改「已确认」；拿不准标「待分类」并说明疑问。",
+    "备注放附件名/单号/补充；银行账号、税号、身份证号不写入、不复述。",
+    "一条消息含多个可独立推进的子事项时按子事项拆行（判据：能否各自完结、是否等不同的人），拆分在历史记录留痕。",
+    "历史记录只追加不改旧行；每次节点变更自动追加。",
+    "不允许未经允许更改规则、表结构、格式；规则变更须用户批准。",
+]
+
+
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+def init_db():
+    BACKUP_DIR.mkdir(exist_ok=True)
+    DONE_DIR.mkdir(parents=True, exist_ok=True)
+    with db() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS items(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, sort_order INTEGER DEFAULT 0,
+            %s)""" % ", ".join(f"{f} TEXT DEFAULT ''" for f in FIELDS))
+        c.execute("""CREATE TABLE IF NOT EXISTS history(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            %s)""" % ", ".join(f"{f} TEXT DEFAULT ''" for f in HISTORY_FIELDS))
+        c.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        c.execute("""CREATE TABLE IF NOT EXISTS users(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
+            pass_hash TEXT NOT NULL, role TEXT DEFAULT 'employee',
+            subjects TEXT DEFAULT '[]', active INTEGER DEFAULT 1,
+            created TEXT DEFAULT '')""")
+        c.execute("""CREATE TABLE IF NOT EXISTS sessions(
+            token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires TEXT NOT NULL)""")
+
+
+def get_subjects(c):
+    row = c.execute("SELECT value FROM meta WHERE key='subjects'").fetchone()
+    subjects = json.loads(row["value"]) if row else list(DEFAULT_SUBJECTS)
+    for r in c.execute("SELECT DISTINCT subject FROM items WHERE subject<>''"):
+        if r["subject"] not in subjects:
+            subjects.append(r["subject"])
+    return subjects
+
+
+
+# ---------- 账号 / 权限 / 主体 ----------
+# 本地账号防的是误看误改，不是强安全：数据文件在本机，谁拿到 ledger.db 都能看。
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", str(password).encode(), bytes.fromhex(salt), 120000)
+    return f"pbkdf2$120000${salt}${dk.hex()}"
+
+
+def verify_password(password, stored):
+    try:
+        _, iters, salt, hexhash = str(stored).split("$")
+        dk = hashlib.pbkdf2_hmac("sha256", str(password).encode(),
+                                 bytes.fromhex(salt), int(iters))
+        return hmac.compare_digest(dk.hex(), hexhash)
+    except (ValueError, TypeError):
+        return False
+
+
+def user_public(r):
+    if r is None:
+        return None
+    try:
+        subjects = json.loads(r["subjects"] or "[]")
+    except ValueError:
+        subjects = []
+    return {"id": r["id"], "name": r["name"], "role": r["role"],
+            "subjects": subjects, "active": bool(r["active"])}
+
+
+def count_users(c):
+    return c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+
+
+def create_user(c, name, password, role="employee", subjects=None):
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("姓名不能为空")
+    if len(str(password or "")) < 4:
+        raise ValueError("密码至少 4 位")
+    if role not in ("admin", "employee"):
+        raise ValueError("角色只能是管理员或员工")
+    if c.execute("SELECT id FROM users WHERE name=?", (name,)).fetchone():
+        raise ValueError(f"账号「{name}」已存在")
+    cur = c.execute(
+        "INSERT INTO users(name,pass_hash,role,subjects,active,created) VALUES(?,?,?,?,1,?)",
+        (name, hash_password(password), role,
+         json.dumps(subjects or [], ensure_ascii=False),
+         datetime.now().strftime("%Y-%m-%d %H:%M")))
+    return cur.lastrowid
+
+
+def login_user(name, password):
+    with db() as c:
+        r = c.execute("SELECT * FROM users WHERE name=?", (str(name or "").strip(),)).fetchone()
+        if not r or not verify_password(password, r["pass_hash"]):
+            raise ValueError("姓名或密码不对")
+        if not r["active"]:
+            raise ValueError("账号已停用，请联系管理员")
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+        c.execute("DELETE FROM sessions WHERE expires<?",
+                  (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),))
+        c.execute("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)",
+                  (hashlib.sha256(token.encode()).hexdigest(), r["id"], expires))
+        return token, user_public(r)
+
+
+def user_from_token(token):
+    if not token:
+        return None
+    with db() as c:
+        r = c.execute(
+            "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.token_hash=? AND s.expires>? AND u.active=1",
+            (hashlib.sha256(str(token).encode()).hexdigest(),
+             datetime.now().strftime("%Y-%m-%d %H:%M:%S"))).fetchone()
+        return user_public(r)
+
+
+def is_admin(user):
+    return bool(user) and user.get("role") == "admin"
+
+
+def visible_items(items, user):
+    if is_admin(user) or user is None:
+        return items
+    subs = set(user.get("subjects") or [])
+    return [i for i in items if i.get("owner") == user["name"] or i.get("subject") in subs]
+
+
+def can_edit(item, user):
+    return is_admin(user) or (user and item.get("owner") == user["name"])
+
+
+def save_subjects(c, subjects):
+    c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('subjects',?)",
+              (json.dumps(subjects, ensure_ascii=False),))
+
+
+def add_subject(name):
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("主体名不能为空")
+    if any(ch in name for ch in "[]:*?/\\"):
+        raise ValueError("主体名不能含 []:*?/\\（导出分表表名限制）")
+    with db() as c:
+        subjects = get_subjects(c)
+        if name in subjects:
+            raise ValueError(f"主体「{name}」已存在")
+        subjects.append(name); save_subjects(c, subjects)
+        return subjects
+
+
+def rename_subject(old, new):
+    old, new = str(old or "").strip(), str(new or "").strip()
+    if not new:
+        raise ValueError("新主体名不能为空")
+    if any(ch in new for ch in "[]:*?/\\"):
+        raise ValueError("主体名不能含 []:*?/\\（导出分表表名限制）")
+    with db() as c:
+        subjects = get_subjects(c)
+        if old not in subjects:
+            raise ValueError(f"主体「{old}」不存在")
+        if new != old and new in subjects:
+            raise ValueError(f"主体「{new}」已存在")
+        subjects = [new if x == old else x for x in subjects]
+        save_subjects(c, subjects)
+        cur = c.execute("UPDATE items SET subject=? WHERE subject=?", (new, old))
+        for r in c.execute("SELECT id,subjects FROM users").fetchall():
+            try:
+                subs = json.loads(r["subjects"] or "[]")
+            except ValueError:
+                subs = []
+            if old in subs:
+                c.execute("UPDATE users SET subjects=? WHERE id=?",
+                          (json.dumps([new if x == old else x for x in subs],
+                                      ensure_ascii=False), r["id"]))
+        return {"subjects": subjects, "updated_items": cur.rowcount}
+
+
+def delete_subject(name):
+    name = str(name or "").strip()
+    with db() as c:
+        n = c.execute("SELECT COUNT(*) n FROM items WHERE subject=?", (name,)).fetchone()["n"]
+        if n:
+            raise ValueError(f"主体「{name}」下还有 {n} 条事项，不能删除；请先把事项改到其他主体（或改名）")
+        subjects = [x for x in get_subjects(c) if x != name]
+        save_subjects(c, subjects)
+        return subjects
+
+
+def backup_db(tag="auto"):
+    if DB_PATH.exists() and DB_PATH.stat().st_size > 0:
+        BACKUP_DIR.mkdir(exist_ok=True)
+        name = f"ledger-{tag}-{datetime.now():%Y%m%d-%H%M%S}.db"
+        shutil.copy2(DB_PATH, BACKUP_DIR / name)
+        return name
+    return None
+
+
+def parse_dt(v):
+    """把各种日期表示统一成 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'，解析不了返回原样字符串。"""
+    if v is None or v == "":
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%Y-%m-%d %H:%M") if (v.hour or v.minute) else v.strftime("%Y-%m-%d")
+    if isinstance(v, date):
+        return v.strftime("%Y-%m-%d")
+    s = str(v).strip().replace("/", "-").replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            d = datetime.strptime(s, fmt)
+            return d.strftime("%Y-%m-%d %H:%M") if fmt != "%Y-%m-%d" else d.strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return s
+
+
+def days_passed(shot_time):
+    s = parse_dt(shot_time)
+    try:
+        d = datetime.strptime(s[:10], "%Y-%m-%d").date()
+        return (date.today() - d).days
+    except (ValueError, TypeError):
+        return None
+
+
+def row_to_item(r):
+    item = {f: (r[f] or "") for f in FIELDS}
+    item["id"] = r["id"]
+    item["days"] = days_passed(item["shot_time"])
+    item["ended"] = item["force_end"].strip() == "结束"
+    return item
+
+
+def list_items(c):
+    rows = c.execute("SELECT * FROM items ORDER BY sort_order, id").fetchall()
+    items = [row_to_item(r) for r in rows]
+    items.sort(key=lambda x: x["ended"])  # 在办在前，稳定排序保持原顺序
+    return items
+
+
+def add_history(c, item_id, node_change, evidence, operator, source_group):
+    c.execute("INSERT INTO history(time,item_id,node_change,evidence,operator,source_group)"
+              " VALUES(?,?,?,?,?,?)",
+              (datetime.now().strftime("%Y-%m-%d %H:%M"), item_id or "", node_change or "",
+               evidence or "", operator or "", source_group or ""))
+
+
+def normalize_input(data):
+    """接受中文列名或英文 field 名，统一成 FIELDS dict（只含传入的键）。"""
+    out = {}
+    for k, v in (data or {}).items():
+        f = FIELD_OF.get(k, k if k in FIELDS else None)
+        if f and f != "id":
+            out[f] = "" if v is None else str(v).strip()
+    if "shot_time" in out:
+        out["shot_time"] = parse_dt(out["shot_time"])
+    if "last_update" in out:
+        out["last_update"] = parse_dt(out["last_update"])
+    if "force_end" in out:
+        out["force_end"] = "结束" if out["force_end"] == "结束" else ""
+    return out
+
+
+# ---------- Excel 导入 / 导出 ----------
+
+def import_excel(path):
+    import openpyxl
+    wb = openpyxl.load_workbook(path, data_only=True)
+    if "事项台账" not in wb.sheetnames:
+        raise ValueError("找不到「事项台账」工作表")
+    ws = wb["事项台账"]
+    header = [str(c.value or "").strip() for c in ws[1]]
+    col_idx = {FIELD_OF[h]: i for i, h in enumerate(header) if h in FIELD_OF}
+    items = []
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not any(v is not None and str(v).strip() for v in row):
+            continue
+        rec = {f: "" for f in FIELDS}
+        for f, i in col_idx.items():
+            v = row[i] if i < len(row) else None
+            rec[f] = parse_dt(v) if f in ("shot_time", "last_update") else ("" if v is None else str(v).strip())
+        rec["force_end"] = "结束" if rec["force_end"] == "结束" else ""
+        items.append(rec)
+    history = []
+    if "历史记录" in wb.sheetnames:
+        hs = wb["历史记录"]
+        hheader = [str(c.value or "").strip() for c in hs[1]]
+        hmap = dict(zip(HISTORY_COLS, HISTORY_FIELDS))
+        hidx = {hmap[h]: i for i, h in enumerate(hheader) if h in hmap}
+        for row in hs.iter_rows(min_row=2, values_only=True):
+            if not any(v is not None and str(v).strip() for v in row):
+                continue
+            rec = {f: "" for f in HISTORY_FIELDS}
+            for f, i in hidx.items():
+                v = row[i] if i < len(row) else None
+                rec[f] = parse_dt(v) if f == "time" else ("" if v is None else str(v).strip())
+            history.append(rec)
+    subjects = list(DEFAULT_SUBJECTS)
+    if "字典" in wb.sheetnames:
+        found = [str(r[1]).strip() for r in wb["字典"].iter_rows(min_row=2, values_only=True)
+                 if r and str(r[0] or "").strip() == "主体" and r[1]]
+        if found:
+            subjects = found
+    backup = backup_db("before-import")
+    with db() as c:
+        c.execute("DELETE FROM items"); c.execute("DELETE FROM history")
+        for n, rec in enumerate(items):
+            c.execute("INSERT INTO items(sort_order,%s) VALUES(%s)"
+                      % (",".join(FIELDS), ",".join("?" * (len(FIELDS) + 1))),
+                      [n] + [rec[f] for f in FIELDS])
+        for rec in history:
+            c.execute("INSERT INTO history(%s) VALUES(%s)"
+                      % (",".join(HISTORY_FIELDS), ",".join("?" * len(HISTORY_FIELDS))),
+                      [rec[f] for f in HISTORY_FIELDS])
+        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('subjects',?)",
+                  (json.dumps(subjects, ensure_ascii=False),))
+    return {"items": len(items), "ended": sum(1 for i in items if i["force_end"] == "结束"),
+            "history": len(history), "subjects": subjects, "backup": backup}
+
+
+def export_excel(path, user=None):
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.formatting.rule import FormulaRule
+    from openpyxl.worksheet.datavalidation import DataValidation
+    with db() as c:
+        items = visible_items(list_items(c), user)
+        subjects = get_subjects(c)
+        if not is_admin(user) and user is not None:
+            keep = {i["subject"] for i in items} | set(user.get("subjects") or [])
+            subjects = [x for x in subjects if x in keep]
+        history = [dict(r) for r in c.execute("SELECT * FROM history ORDER BY id")]
+        if not is_admin(user) and user is not None:
+            ids = {i["item_id"] for i in items}
+            history = [h for h in history
+                       if h["operator"] == user["name"] or h["item_id"] in ids]
+    wb = openpyxl.Workbook()
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="4472C4")
+    widths = [10, 10, 34, 12, 44, 16, 30, 17, 10, 10, 10, 26, 10, 50, 17, 44]
+    order = ["item_id","subject","title","category","node","waiting","next_step","shot_time",
+             None,"force_end","owner","source_group","confidence","evidence","last_update","note"]
+
+    def write_data_sheet(ws, rows):
+        ws.append(COLUMNS)
+        for cell in ws[1]:
+            cell.font = header_font; cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        for r_i, item in enumerate(rows, start=2):
+            values = []
+            for f in order:
+                if f is None:
+                    values.append(f'=IF(H{r_i}="","",TODAY()-INT(H{r_i}))')
+                elif f in ("shot_time", "last_update"):
+                    s = parse_dt(item[f])
+                    try:
+                        values.append(datetime.strptime(s, "%Y-%m-%d %H:%M") if len(s) > 10
+                                      else datetime.strptime(s, "%Y-%m-%d"))
+                    except ValueError:
+                        values.append(s)
+                else:
+                    values.append(item[f])
+            ws.append(values)
+            if item["ended"]:
+                ws.row_dimensions[r_i].outlineLevel = 1
+            for cell in ws[r_i]:
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+            ws.cell(row=r_i, column=8).number_format = "yyyy-mm-dd hh:mm"
+            ws.cell(row=r_i, column=15).number_format = "yyyy-mm-dd hh:mm"
+        last = max(len(rows) + 1, 2)
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = f"A1:P{last}"
+        ws.sheet_properties.outlinePr.summaryBelow = False
+        for i, w in enumerate(widths, start=1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+        ws.conditional_formatting.add(f"C2:C{last + 50}", FormulaRule(
+            formula=['$J2="结束"'], fill=PatternFill("solid", fgColor="C6EFCE"),
+            font=Font(color="006100")))
+        dv_end = DataValidation(type="list", formula1='"结束"', allow_blank=True)
+        dv_cat = DataValidation(type="list", formula1='"' + ",".join(CATEGORIES) + '"', allow_blank=True)
+        dv_conf = DataValidation(type="list", formula1='"' + ",".join(CONFIDENCES) + '"', allow_blank=True)
+        for dv, col in ((dv_end, "J"), (dv_cat, "D"), (dv_conf, "M")):
+            ws.add_data_validation(dv); dv.add(f"{col}2:{col}{last + 50}")
+
+    ws = wb.active; ws.title = "事项台账"
+    write_data_sheet(ws, items)
+    for s in subjects:
+        write_data_sheet(wb.create_sheet(s[:31]), [i for i in items if i["subject"] == s])
+    hs = wb.create_sheet("历史记录")
+    hs.append(HISTORY_COLS)
+    for cell in hs[1]:
+        cell.font = header_font; cell.fill = header_fill
+    for h in history:
+        hs.append([h[f] for f in HISTORY_FIELDS])
+    hs.freeze_panes = "A2"
+    hs.auto_filter.ref = f"A1:F{max(len(history) + 1, 2)}"
+    for i, w in enumerate([17, 10, 44, 50, 12, 26], start=1):
+        hs.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    ds = wb.create_sheet("字典")
+    ds.append(["字段", "取值", "说明"])
+    for cell in ds[1]:
+        cell.font = header_font; cell.fill = header_fill
+    for cat in CATEGORIES: ds.append(["分类", cat, ""])
+    for conf in CONFIDENCES: ds.append(["置信状态", conf, ""])
+    for s in subjects: ds.append(["主体", s, ""])
+    ds.append(["强制结束", "结束", "留空＝在办；填「结束」＝完结＝事项列标绿＝折叠收起＝不再催办"])
+    ds.freeze_panes = "A2"
+    for i, w in enumerate([12, 16, 70], start=1):
+        ds.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    rs = wb.create_sheet("规则说明")
+    rs.append(["序号", "规则内容"])
+    for cell in rs[1]:
+        cell.font = header_font; cell.fill = header_fill
+    for i, rule in enumerate(RULES, start=1):
+        rs.append([i, rule])
+    rs.freeze_panes = "A2"
+    rs.column_dimensions["A"].width = 8
+    rs.column_dimensions["B"].width = 110
+    for row in rs.iter_rows(min_row=2):
+        row[1].alignment = Alignment(wrap_text=True, vertical="center")
+    wb.save(path)
+    return {"items": len(items), "sheets": wb.sheetnames}
+
+
+# ---------- 提案导入 / 校验 ----------
+
+def match_item(c, rec):
+    rows = c.execute("SELECT * FROM items WHERE item_id=? AND title=?",
+                     (rec.get("item_id", ""), rec.get("title", ""))).fetchall()
+    return rows[0] if rows else None
+
+
+def preview_proposals(proposals, user=None):
+    out = []
+    with db() as c:
+        for p in proposals:
+            rec = normalize_input(p)
+            action = str(p.get("action", "")).strip().lower()
+            hit = match_item(c, rec)
+            kind = "update" if hit else "create"
+            warn = ""
+            if action == "update" and not hit:
+                warn = "声明 update 但未匹配到已有行，将新建"
+            if action == "create" and hit:
+                warn = "声明 create 但已有同事项ID+事项行，将更新"
+            if rec.get("category") and rec["category"] not in CATEGORIES:
+                warn = (warn + "；" if warn else "") + "分类不在字典"
+            if hit and user is not None and not can_edit(dict(hit), user):
+                warn = (warn + "；" if warn else "") + "这是他人的事项，你不能更新，落账将跳过"
+            out.append({"kind": kind, "warn": warn, "record": rec,
+                        "existing_id": hit["id"] if hit else None,
+                        "existing_node": hit["node"] if hit else ""})
+    return out
+
+
+def apply_proposals(proposals, selected, user=None):
+    backup = backup_db("before-proposals")
+    created = updated = skipped = 0
+    operator = user["name"] if user else "Marvis提案"
+    with db() as c:
+        max_order = c.execute("SELECT COALESCE(MAX(sort_order),0) m FROM items").fetchone()["m"]
+        for i, p in enumerate(proposals):
+            if selected is not None and i not in selected:
+                continue
+            rec = normalize_input(p)
+            hit = match_item(c, rec)
+            if hit and user is not None and not can_edit(dict(hit), user):
+                skipped += 1
+                continue
+            if hit:
+                old_node = hit["node"] or ""
+                changes = {f: v for f, v in rec.items() if v != ""}
+                # 强制结束允许显式清空：提案里出现该键才覆盖
+                if "force_end" in rec:
+                    changes["force_end"] = rec["force_end"]
+                changes.setdefault("last_update", datetime.now().strftime("%Y-%m-%d %H:%M"))
+                if changes:
+                    c.execute("UPDATE items SET %s WHERE id=?"
+                              % ", ".join(f"{f}=?" for f in changes),
+                              list(changes.values()) + [hit["id"]])
+                add_history(c, rec.get("item_id", hit["item_id"]),
+                            f"{old_node} → {changes.get('node', old_node)}",
+                            rec.get("evidence", ""), operator,
+                            rec.get("source_group", hit["source_group"] or ""))
+                updated += 1
+            else:
+                max_order += 1
+                if user is not None and not is_admin(user):
+                    rec["owner"] = user["name"]
+                elif user is not None and not rec.get("owner"):
+                    rec["owner"] = user["name"]
+                rec.setdefault("confidence", "待确认")
+                rec.setdefault("last_update", datetime.now().strftime("%Y-%m-%d %H:%M"))
+                full = {f: rec.get(f, "") for f in FIELDS}
+                c.execute("INSERT INTO items(sort_order,%s) VALUES(%s)"
+                          % (",".join(FIELDS), ",".join("?" * (len(FIELDS) + 1))),
+                          [max_order] + [full[f] for f in FIELDS])
+                add_history(c, full["item_id"], f"新建：{full['node']}", full["evidence"],
+                            operator, full["source_group"])
+                created += 1
+    return {"created": created, "updated": updated, "skipped": skipped, "backup": backup}
+
+
+def validate(user=None):
+    issues, pending, stale = [], [], []
+    with db() as c:
+        items = visible_items(list_items(c), user)
+    seen = {}
+    for it in items:
+        label = f"{it['item_id'] or '(无编号)'} {it['title']}"
+        if it["category"] and it["category"] not in CATEGORIES:
+            issues.append({"type": "分类不在字典", "item": label, "detail": it["category"]})
+        if it["confidence"] and it["confidence"] not in CONFIDENCES:
+            issues.append({"type": "置信不在字典", "item": label, "detail": it["confidence"]})
+        if it["ended"] and it["next_step"].strip() not in ("", "无"):
+            issues.append({"type": "结束行下一步非空", "item": label, "detail": it["next_step"]})
+        if it["shot_time"] and days_passed(it["shot_time"]) is None:
+            issues.append({"type": "截图时间为文本/不可解析", "item": label, "detail": it["shot_time"]})
+        key = (it["item_id"], it["title"])
+        if key in seen:
+            issues.append({"type": "重复行(事项ID+事项)", "item": label, "detail": f"与第{seen[key]}行重复"})
+        else:
+            seen[key] = it["id"]
+        if not it["ended"] and it["confidence"] in ("待确认", "待分类"):
+            pending.append({"item": label, "confidence": it["confidence"], "waiting": it["waiting"]})
+        if not it["ended"] and it["days"] is not None and it["days"] >= 3:
+            stale.append({"item": label, "days": it["days"], "waiting": it["waiting"],
+                          "next_step": it["next_step"]})
+    stale.sort(key=lambda x: -x["days"])
+    return {"issues": issues, "pending": pending, "stale": stale,
+            "total": len(items), "ended": sum(1 for i in items if i["ended"])}
+
+
+# ---------- 数据引入（截图收件箱） ----------
+
+def safe_inbox_name(name):
+    name = Path(unquote(str(name or ""))).name
+    return name if name and Path(name).suffix.lower() in IMG_EXTS else None
+
+
+def save_inbox_image(raw, orig_name=""):
+    DONE_DIR.mkdir(parents=True, exist_ok=True)
+    ext = Path(orig_name or "").suffix.lower()
+    if ext not in IMG_EXTS:
+        ext = ".png"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while True:
+        name = f"{stamp}-{n:02d}{ext}"
+        if not (INBOX_DIR / name).exists() and not (DONE_DIR / name).exists():
+            break
+        n += 1
+    (INBOX_DIR / name).write_bytes(raw)
+    return name
+
+
+def list_inbox():
+    DONE_DIR.mkdir(parents=True, exist_ok=True)
+    pending = []
+    for p in sorted(INBOX_DIR.iterdir()):
+        if p.is_file() and p.suffix.lower() in IMG_EXTS:
+            pending.append({"name": p.name, "path": str(p), "size": p.stat().st_size,
+                            "mtime": datetime.fromtimestamp(p.stat().st_mtime)
+                                     .strftime("%Y-%m-%d %H:%M")})
+    done = [p.name for p in DONE_DIR.iterdir()
+            if p.is_file() and p.suffix.lower() in IMG_EXTS]
+    return {"pending": pending, "done_count": len(done),
+            "ocr_available": bool(shutil.which("tesseract"))}
+
+
+def move_inbox_done(names):
+    DONE_DIR.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for raw in names or []:
+        name = safe_inbox_name(raw)
+        if name and (INBOX_DIR / name).exists():
+            shutil.move(str(INBOX_DIR / name), str(DONE_DIR / name))
+            moved.append(name)
+    return moved
+
+
+def delete_inbox(names):
+    deleted = []
+    for raw in names or []:
+        name = safe_inbox_name(raw)
+        if name and (INBOX_DIR / name).exists():
+            (INBOX_DIR / name).unlink()
+            deleted.append(name)
+    return deleted
+
+
+def build_task(names, text=""):
+    paths = []
+    for raw in names or []:
+        name = safe_inbox_name(raw)
+        if name and (INBOX_DIR / name).exists():
+            paths.append(str((INBOX_DIR / name).resolve()))
+    lines = [
+        "你是我的项目进度助手。只输出提案 JSON，不读写任何 Excel/台账文件，不改规则和格式。",
+        "",
+    ]
+    if paths:
+        lines.append("请识别以下微信群截图文件（按顺序逐张看）：")
+        lines += [f"{i}. {p}" for i, p in enumerate(paths, 1)]
+        lines.append("")
+    if text.strip():
+        lines += ["以下是聊天文字记录：", text.strip(), ""]
+    lines += [
+        "按判定口径理解后，输出一个 JSON 数组（不要解释文字，不要 markdown 代码块之外的多余内容）。",
+        "",
+        "每条提案字段（用中文列名）：",
+        "- action：create（新事项）或 update（更新已有事项）",
+        "- 事项ID：只用项目编号（如 1899），不带后缀；无编号留空，置信状态标「待分类」",
+        "- 主体：从现有主体中选（按群和上下文判）：" + " / ".join(_prompt_subjects()),
+        "- 事项：一句话事项名；更新时必须与台账已有事项名完全一致（按「事项ID+事项」匹配）",
+        "- 分类：只能取 " + "、".join(CATEGORIES),
+        "- 当前节点：最新状态一句话",
+        "- 等谁：以群消息实际点名的人为准；球在我方填「我方」",
+        "- 下一步：下一步动作",
+        "- 截图时间：消息日期时间，格式 2026-12-31 09:30",
+        "- 强制结束：完结填「结束」，未完结填 \"\"（空字符串）",
+        "- 负责人、来源群",
+        "- 置信状态：新行一律「待确认」；拿不准标「待分类」并在备注说明疑问，不要猜",
+        "- 依据原话：谁说的+时间+原话摘录（200 字内）",
+        "- 备注：附件名/单号/补充",
+        "",
+        "判定口径：",
+        "1. 分类按实际动作判，不按文件类型；劳务与会务分行；同笔到款+开票合并一行，分类「到款开票」。",
+        "2. 劳务以付款回单完结，无回单未完结，不得标结束。",
+        "3. 编号一致优先：回复文件编号与当前事项不同，不更新该行，按其编号新建或更新对应行。",
+        "4. 我方回复「收到」即视为已收到；未回复但已截图，同样以截图为证视为已收到。节点以最新为准。",
+        "5. 一条消息含多个可独立推进的子事项时拆成多条提案（判据：能否各自完结、是否等不同的人）。",
+        "6. 银行账号、税号、身份证号不写入提案、不复述。",
+        "7. 只读截图内容，不发消息、不点红包转账、不下载文件；我方消息在右、对接方在左。",
+        "",
+        '输出示例：[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"已到款（回单已发），开票已催","等谁":"李老师","下一步":"开账后开具发票","截图时间":"2026-12-31 09:30","强制结束":"","负责人":"lsy","来源群":"中卫项目对接","置信状态":"待确认","依据原话":"我方 09:30「1899项目到款，请帮处理」","备注":""}]',
+    ]
+    return {"task": "\n".join(lines), "paths": paths}
+
+
+def ocr_inbox(name):
+    exe = shutil.which("tesseract")
+    if not exe:
+        raise ValueError("本机未安装 tesseract")
+    safe = safe_inbox_name(name)
+    if not safe or not (INBOX_DIR / safe).exists():
+        raise ValueError("截图不存在")
+    r = subprocess.run([exe, str(INBOX_DIR / safe), "stdout", "-l", "chi_sim+eng"],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:  # 无中文包时退英文
+        r = subprocess.run([exe, str(INBOX_DIR / safe), "stdout"],
+                           capture_output=True, text=True, timeout=60)
+    return {"name": safe, "text": r.stdout.strip()}
+
+
+# ---------- AI 自动识别（DeepSeek，OpenAI 兼容） ----------
+
+def load_config():
+    cfg = dict(AI_DEFAULTS)
+    cfg["api_key"] = ""
+    cfg["update_url"] = os.environ.get("LEDGER_UPDATE_URL", DEFAULT_UPDATE_URL)
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            for k in ("api_key", "model", "base_url", "update_url"):
+                if str(data.get(k, "")).strip():
+                    cfg[k] = str(data[k]).strip()
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_config(api_key=None, model=None, base_url=None, clear_key=False, update_url=None):
+    cfg = load_config()
+    if clear_key:
+        cfg["api_key"] = ""
+    elif api_key:
+        cfg["api_key"] = api_key.strip()
+    if model and model.strip():
+        cfg["model"] = model.strip()
+    if base_url and base_url.strip():
+        cfg["base_url"] = base_url.strip().rstrip("/")
+    if update_url is not None:
+        cfg["update_url"] = update_url.strip()
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass
+    return cfg
+
+
+def ai_config_public():
+    cfg = load_config()
+    key = cfg.get("api_key", "")
+    return {"configured": bool(key), "key_tail": key[-4:] if key else "",
+            "model": cfg["model"], "base_url": cfg["base_url"],
+            "update_url": cfg.get("update_url", DEFAULT_UPDATE_URL), "version": VERSION}
+
+
+def ledger_summary_for_ai(user=None):
+    with db() as c:
+        items = visible_items(list_items(c), user)
+    lines = []
+    for it in items[:300]:
+        state = "已结束" if it["ended"] else "在办"
+        lines.append(f"{it['item_id'] or '(无编号)'} | {it['subject']} | {it['title']} | "
+                     f"{it['category']} | {state} | 当前节点：{it['node']}")
+    return "\n".join(lines) if lines else "（台账暂无事项）"
+
+
+def ai_system_prompt(user=None):
+    return "\n".join([
+        "你是我的项目进度助手。识别微信群截图/聊天文字，按判定口径输出提案 JSON 数组。",
+        "只输出 JSON 数组，不要解释文字，不要 markdown 代码块。",
+        "",
+        "每条提案字段（用中文列名）：",
+        "- action：create（新事项）或 update（更新已有事项）",
+        "- 事项ID：只用项目编号（如 1899），不带后缀；无编号留空，置信状态标「待分类」",
+        "- 主体：中卫 / 检验 / 益研（按群和上下文判）",
+        "- 事项：一句话事项名；更新已有事项时必须与下方台账已有事项名完全一致（按「事项ID+事项」匹配），不要自创近义名",
+        "- 分类：只能取 " + "、".join(CATEGORIES),
+        "- 当前节点：最新状态一句话",
+        "- 等谁：以群消息实际点名的人为准；球在我方填「我方」",
+        "- 下一步：下一步动作；已完结填「无」",
+        "- 截图时间：消息日期时间，格式 2026-12-31 09:30；看不清日期用今天日期",
+        "- 强制结束：完结填「结束」，未完结填 \"\"（空字符串）",
+        "- 负责人、来源群",
+        "- 置信状态：新行一律「待确认」；拿不准标「待分类」并在备注说明疑问，不要猜",
+        "- 依据原话：谁说的+时间+原话摘录（200 字内）",
+        "- 备注：附件名/单号/补充",
+        "",
+        "判定口径：",
+        "1. 分类按实际动作判，不按文件类型；劳务与会务分行；同笔到款+开票合并一行，分类「到款开票」。",
+        "2. 劳务以付款回单完结，无回单未完结，不得标结束。",
+        "3. 编号一致优先：回复文件编号与当前事项不同，不更新该行，按其编号新建或更新对应行。",
+        "4. 我方回复「收到」即视为已收到；未回复但已截图，同样以截图为证视为已收到。节点以最新为准。",
+        "5. 一条消息含多个可独立推进的子事项时拆成多条提案（判据：能否各自完结、是否等不同的人）。",
+        "6. 银行账号、税号、身份证号不写入提案、不复述。",
+        "7. 我方消息在右、对接方在左；只读截图内容。",
+        "8. 先对照下方现有台账摘要：同一事项已有行就 action=update 并沿用原事项名，避免重复建行；确属新事项才 create。",
+        "",
+        "现有台账摘要（事项ID | 主体 | 事项 | 分类 | 状态 | 当前节点）：",
+        ledger_summary_for_ai(user),
+    ])
+
+
+def _prompt_subjects():
+    try:
+        with db() as c:
+            return get_subjects(c)
+    except Exception:
+        return list(DEFAULT_SUBJECTS)
+
+
+def parse_ai_proposals(content):
+    s = str(content or "").strip()
+    s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.I)
+    start, end = s.find("["), s.rfind("]")
+    if start < 0 or end <= start:
+        raise ValueError("模型返回的不是 JSON 数组，请重试或改用手动任务单方式")
+    try:
+        data = json.loads(s[start:end + 1])
+    except ValueError:
+        raise ValueError("模型返回的 JSON 解析失败，请重试或改用手动任务单方式")
+    if not isinstance(data, list) or not all(isinstance(x, dict) for x in data):
+        raise ValueError("模型返回的不是提案数组，请重试或改用手动任务单方式")
+    return data
+
+
+def ai_recognize(names, text="", user=None):
+    cfg = load_config()
+    if not cfg.get("api_key"):
+        raise ValueError("还没配置 DeepSeek API key：先在「AI 自动识别」设置里填入并保存，或用下方手动任务单方式")
+    names = [safe_inbox_name(n) for n in (names or [])]
+    names = [n for n in names if n and (INBOX_DIR / n).exists()]
+    if not names and not str(text or "").strip():
+        raise ValueError("先放入截图或粘贴聊天文字")
+    if len(names) > AI_MAX_IMAGES:
+        raise ValueError(f"一次最多识别 {AI_MAX_IMAGES} 张截图，请分批勾选")
+    content = []
+    for name in names:
+        p = INBOX_DIR / name
+        size = p.stat().st_size
+        if size > AI_MAX_IMAGE_BYTES:
+            raise ValueError(f"截图 {name} 太大（{size // 1024 // 1024}MB，限 10MB），请压缩或裁剪后再识别")
+        mime = mimetypes.guess_type(name)[0] or "image/png"
+        b64 = base64.b64encode(p.read_bytes()).decode()
+        content.append({"type": "image_url",
+                        "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    user_text = "请识别以上截图，按判定口径输出提案 JSON 数组。"
+    if str(text or "").strip():
+        user_text += "\n\n另有聊天文字记录：\n" + str(text).strip()
+    content.append({"type": "text", "text": user_text})
+    payload = {"model": cfg["model"], "temperature": 0.1,
+               "messages": [{"role": "system", "content": ai_system_prompt(user)},
+                            {"role": "user", "content": content}]}
+    url = cfg["base_url"].rstrip("/") + "/chat/completions"
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + cfg["api_key"]}, method="POST")
+    try:
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl.create_default_context()
+        try:
+            with urllib.request.urlopen(req, timeout=120, context=ctx) as resp:
+                data = json.loads(resp.read().decode())
+        except urllib.error.URLError as e:
+            if "CERTIFICATE_VERIFY_FAILED" not in str(getattr(e, "reason", e)):
+                raise
+            # 公司网络可能有代理证书：改用系统 curl（走系统钥匙串信任）
+            r = subprocess.run(["curl", "-sS", "-m", "120", "-X", "POST", url,
+                                "-H", "Content-Type: application/json",
+                                "-H", "Authorization: Bearer " + cfg["api_key"],
+                                "--data-binary", "@-"],
+                               input=json.dumps(payload).encode(),
+                               capture_output=True, timeout=130)
+            if r.returncode != 0:
+                raise ValueError("连接 DeepSeek 失败（证书校验）：公司网络代理证书不被 Python 信任，系统 curl 也失败："
+                                 + r.stderr.decode(errors="ignore")[:200])
+            data = json.loads(r.stdout.decode())
+            if isinstance(data.get("error"), dict):
+                msg = str(data["error"].get("message") or "")[:200]
+                raise ValueError(f"DeepSeek 接口报错：{msg or '请检查 API key 后重试'}")
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            err = json.loads(e.read().decode())
+            detail = str((err.get("error") or {}).get("message") or "")[:200]
+        except Exception:
+            pass
+        if e.code in (401, 403):
+            raise ValueError(f"DeepSeek 鉴权失败（{e.code}）：API key 无效或无权限，请检查设置。{detail}")
+        raise ValueError(f"DeepSeek 接口报错（{e.code}）：{detail or '请稍后重试，或改用手动任务单方式'}")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ValueError(f"连接 DeepSeek 失败（网络/超时）：{getattr(e, 'reason', e)}。请检查网络后重试，或改用手动任务单方式")
+    try:
+        answer = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise ValueError("DeepSeek 返回结构异常，请重试或改用手动任务单方式")
+    proposals = parse_ai_proposals(answer)
+    return {"proposals": proposals, "preview": preview_proposals(proposals, user),
+            "model": cfg["model"], "usage": data.get("usage") or {}}
+
+
+
+# ---------- 工具内一键更新 ----------
+
+def _ver_tuple(v):
+    parts = []
+    for x in str(v or "").strip().lstrip("v").split("."):
+        digits = "".join(ch for ch in x if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) or (0,)
+
+
+def _check_update_url(url):
+    u = urlparse(str(url or "").strip())
+    if u.scheme == "https" and u.netloc:
+        return str(url).strip()
+    if u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost"):
+        return str(url).strip()  # 本地测试源例外
+    raise ValueError("更新源必须是 https 地址（本地测试可用 http://127.0.0.1）")
+
+
+def fetch_bytes(url, timeout=60):
+    """下载字节：certifi 证书优先，公司网络自签证书时 curl 兜底（走系统钥匙串）。"""
+    url = _check_update_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "Ledger/" + VERSION})
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return resp.read()
+    except urllib.error.URLError as e:
+        if "CERTIFICATE_VERIFY_FAILED" not in str(getattr(e, "reason", e)):
+            raise ValueError(f"连接更新源失败：{getattr(e, 'reason', e)}")
+        r = subprocess.run(["curl", "-fsSL", "-m", str(timeout), url],
+                           capture_output=True, timeout=timeout + 10)
+        if r.returncode != 0:
+            raise ValueError("连接更新源失败（证书校验）：系统 curl 也失败："
+                             + r.stderr.decode(errors="ignore")[:200])
+        return r.stdout
+
+
+def check_update():
+    cfg = load_config()
+    url = _check_update_url(cfg.get("update_url") or DEFAULT_UPDATE_URL)
+    try:
+        manifest = json.loads(fetch_bytes(url, timeout=20).decode("utf-8"))
+    except ValueError as e:
+        if "更新源" in str(e) or "https" in str(e):
+            raise
+        raise ValueError(f"更新源返回的不是有效 version.json：{e}")
+    latest = str(manifest.get("version") or "").strip()
+    zip_url = str(manifest.get("zip_url") or "").strip()
+    if not latest or not zip_url:
+        raise ValueError("更新源 version.json 缺 version 或 zip_url 字段")
+    _check_update_url(zip_url)
+    return {"current": VERSION, "latest": latest,
+            "has_update": _ver_tuple(latest) > _ver_tuple(VERSION),
+            "zip_url": zip_url, "notes": str(manifest.get("notes") or ""),
+            "update_url": url}
+
+
+def _zip_program_files(data):
+    """校验更新包并返回 {相对路径: 字节}。拦截路径穿越与运行数据文件。"""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("下载到的不是有效 zip 更新包，已中止（未改动任何文件）")
+    names = [n for n in zf.namelist() if n and not n.endswith("/")]
+    # 去掉统一顶层目录（如 web-ledger/）
+    tops = {n.split("/")[0] for n in names if "/" in n}
+    prefix = ""
+    if len(tops) == 1 and all(n.startswith(list(tops)[0] + "/") for n in names):
+        prefix = list(tops)[0] + "/"
+    files = {}
+    for n in names:
+        rel = n[len(prefix):] if prefix else n
+        parts = rel.split("/")
+        if not rel or rel.startswith("/") or ".." in parts or "\\" in rel:
+            raise ValueError(f"更新包含不安全路径 {n}，已中止")
+        if parts[0] in RUNTIME_SKIP:
+            continue  # 数据/key/截图永不被更新包覆盖
+        files[rel] = zf.read(n)
+    if "server.py" not in files or "index.html" not in files:
+        raise ValueError("更新包缺 server.py/index.html，已中止（未改动任何文件）")
+    m = re.search(rb'VERSION\s*=\s*"([0-9][^"]*)"', files["server.py"])
+    if not m:
+        raise ValueError("更新包 server.py 里找不到版本号，已中止")
+    new_ver = m.group(1).decode()
+    if _ver_tuple(new_ver) <= _ver_tuple(VERSION):
+        raise ValueError(f"更新包版本 v{new_ver} 不高于当前 v{VERSION}，已中止")
+    return files, new_ver
+
+
+def _backup_program_files():
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = BACKUP_DIR / f"update-{VERSION}-{stamp}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in BASE.iterdir():
+        if item.name in RUNTIME_SKIP:
+            continue
+        if item.is_dir():
+            shutil.copytree(item, dest / item.name, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dest / item.name)
+    return dest
+
+
+def _restore_program_files(backup_dir):
+    for item in backup_dir.iterdir():
+        target = BASE / item.name
+        if item.is_dir():
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(item, target)
+        else:
+            shutil.copy2(item, target)
+
+
+def apply_update():
+    info = check_update()
+    if not info["has_update"]:
+        return {"ok": True, "updated": False, "current": VERSION,
+                "latest": info["latest"], "message": "已是最新版"}
+    data = fetch_bytes(info["zip_url"], timeout=120)
+    files, new_ver = _zip_program_files(data)  # 校验全过才动文件
+    backup_db("before-update")
+    backup_dir = _backup_program_files()
+    try:
+        for rel, content in files.items():
+            target = BASE / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(target.suffix + ".upd-tmp")
+            tmp.write_bytes(content)
+            os.replace(tmp, target)
+        # 新代码语法自检，不过则回滚
+        compile((BASE / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
+    except Exception as e:
+        _restore_program_files(backup_dir)
+        raise ValueError(f"更新写入失败，已回滚到 v{VERSION}（数据未动）：{e}")
+    return {"ok": True, "updated": True, "from": VERSION, "to": new_ver,
+            "backup": str(backup_dir), "notes": info["notes"]}
+
+
+def restart_self():
+    """覆盖完成后重启自身：关监听后 exec 新 server.py（同端口、同数据环境）。"""
+    def _go():
+        import time
+        time.sleep(0.6)
+        try:
+            if HTTP_SERVER is not None:
+                HTTP_SERVER.socket.close()  # 直接关监听后 exec，避免 shutdown 后主线程先退出
+        except Exception:
+            pass
+        args = [sys.executable, str(BASE / "server.py"),
+                "--port", str(SERVER_PORT or 8765), "--no-browser"]
+        os.execv(sys.executable, args)
+    threading.Thread(target=_go, daemon=True).start()
+
+
+# ---------- HTTP ----------
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # keep-alive，避免 Safari 复用已断连接报 Load failed
+    server_version = "Ledger/" + VERSION
+
+    def log_message(self, *a):
+        pass
+
+    def handle_error(self, request, client_address):
+        pass  # 客户端断开等不刷屏、不影响服务
+
+    def _send(self, body, code, ctype, extra=None):
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+
+    def send_json(self, obj, code=200, extra=None):
+        self._send(json.dumps(obj, ensure_ascii=False).encode(), code,
+                   "application/json; charset=utf-8", extra)
+
+    def current_user(self):
+        cookie = self.headers.get("Cookie") or ""
+        token = ""
+        for part in cookie.split(";"):
+            part = part.strip()
+            if part.startswith("ledger_session="):
+                token = part.split("=", 1)[1]
+        return user_from_token(token)
+
+    def require_user(self, admin=False):
+        user = self.current_user()
+        if not user:
+            with db() as c:
+                needs_setup = count_users(c) == 0
+            self.send_json({"error": "请先登录", "needs_setup": needs_setup,
+                            "auth_required": True}, 401)
+            return None
+        if admin and not is_admin(user):
+            self.send_json({"error": "只有管理员能做这个操作"}, 403)
+            return None
+        return user
+
+    def login_cookie(self, token):
+        return {"Set-Cookie": f"ledger_session={token}; Path=/; HttpOnly; "
+                              "SameSite=Lax; Max-Age=2592000"}
+
+    def send_error_json(self, path, e, code=500):
+        record_error(path, e)
+        msg = redact(str(e)) or type(e).__name__
+        self.send_json({"error": msg,
+                        "hint": "点顶部「自检」→「复制诊断信息」发给维护者"}, code)
+
+    def read_body(self, limit=64 * 1024 * 1024):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("请求格式异常（Content-Length 无效），请刷新页面重试")
+        if n < 0 or n > limit:
+            raise ValueError("请求内容过大，请分批操作")
+        chunks, left = [], n
+        while left > 0:
+            chunk = self.rfile.read(min(left, 65536))
+            if not chunk:
+                break
+            chunks.append(chunk); left -= len(chunk)
+        return b"".join(chunks)
+
+    def read_json(self):
+        raw = self.read_body()
+        if not raw:
+            return {}
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise ValueError("请求数据不是有效 JSON，请刷新页面后重试")
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        try:
+            if path in ("/", "/index.html"):
+                body = (BASE / "index.html").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            elif path == "/api/auth/status":
+                with db() as c:
+                    needs_setup = count_users(c) == 0
+                self.send_json({"needs_setup": needs_setup,
+                                "user": self.current_user(), "version": VERSION})
+            elif path == "/api/users":
+                user = self.require_user(admin=True)
+                if not user:
+                    return
+                with db() as c:
+                    users = [user_public(r) for r in
+                             c.execute("SELECT * FROM users ORDER BY id")]
+                    subjects = get_subjects(c)
+                self.send_json({"users": users, "subjects": subjects})
+            elif path == "/api/items":
+                user = self.require_user()
+                if not user:
+                    return
+                with db() as c:
+                    items = visible_items(list_items(c), user)
+                    subjects = get_subjects(c)
+                if not is_admin(user):
+                    keep = {i["subject"] for i in items} | set(user.get("subjects") or [])
+                    subjects = [x for x in subjects if x in keep]
+                self.send_json({"version": VERSION, "items": items, "subjects": subjects,
+                                "user": user,
+                                "categories": CATEGORIES, "confidences": CONFIDENCES,
+                                "summary": {
+                                    "active": sum(1 for i in items if not i["ended"]),
+                                    "ended": sum(1 for i in items if i["ended"]),
+                                    "pending": sum(1 for i in items if not i["ended"]
+                                                   and i["confidence"] in ("待确认", "待分类")),
+                                    "stale": sum(1 for i in items if not i["ended"]
+                                                 and i["days"] is not None and i["days"] >= 3)}})
+            elif path == "/api/history":
+                user = self.require_user()
+                if not user:
+                    return
+                with db() as c:
+                    rows = [dict(r) for r in c.execute("SELECT * FROM history ORDER BY id DESC")]
+                    if not is_admin(user):
+                        ids = {i["item_id"] for i in visible_items(list_items(c), user)}
+                        rows = [h for h in rows if h["operator"] == user["name"]
+                                or h["item_id"] in ids]
+                self.send_json({"history": rows})
+            elif path == "/api/validate":
+                user = self.require_user()
+                if not user:
+                    return
+                self.send_json(validate(user))
+            elif path == "/api/inbox":
+                if not self.require_user():
+                    return
+                self.send_json(list_inbox())
+            elif path == "/api/ai/config":
+                if not self.require_user():
+                    return
+                self.send_json(ai_config_public())
+            elif path == "/api/version":
+                self.send_json({"version": VERSION})
+            elif path == "/api/update/check":
+                if not self.require_user():
+                    return
+                self.send_json(check_update())
+            elif path == "/api/selfcheck":
+                if not self.require_user():
+                    return
+                qs = parse_qs(urlparse(self.path).query)
+                self.send_json(run_selfcheck(network=(qs.get("network") or ["1"])[0] != "0"))
+            elif path == "/api/diagnostics":
+                if not self.require_user():
+                    return
+                body = diagnostics_text().encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            elif path.startswith("/inbox/"):
+                if not self.require_user():
+                    return
+                parts = path.split("/")
+                name = safe_inbox_name(parts[-1])
+                folder = DONE_DIR if len(parts) > 2 and parts[2] == "done" else INBOX_DIR
+                f = folder / name if name else None
+                if not f or not f.exists():
+                    return self.send_json({"error": "not found"}, 404)
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type",
+                                 mimetypes.guess_type(name)[0] or "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            elif path == "/api/export-excel":
+                user = self.require_user()
+                if not user:
+                    return
+                tmp = BASE / "项目台账-导出.xlsx"
+                export_excel(tmp, user)
+                body = tmp.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition",
+                    "attachment; filename*=UTF-8''%E9%A1%B9%E7%9B%AE%E5%8F%B0%E8%B4%A6.xlsx")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            else:
+                self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            self.send_error_json(path, e, 400 if isinstance(e, ValueError) else 500)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/auth/setup":
+                data = self.read_json()
+                with db() as c:
+                    if count_users(c) > 0:
+                        return self.send_json({"error": "管理员已创建，请直接登录"}, 400)
+                    create_user(c, data.get("name"), data.get("password"), "admin", [])
+                token, user = login_user(data.get("name"), data.get("password"))
+                self.send_json({"user": user}, extra=self.login_cookie(token))
+            elif path == "/api/auth/login":
+                data = self.read_json()
+                try:
+                    token, user = login_user(data.get("name"), data.get("password"))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 401)
+                self.send_json({"user": user}, extra=self.login_cookie(token))
+            elif path == "/api/auth/logout":
+                cookie = self.headers.get("Cookie") or ""
+                token = ""
+                for part in cookie.split(";"):
+                    part = part.strip()
+                    if part.startswith("ledger_session="):
+                        token = part.split("=", 1)[1]
+                if token:
+                    with db() as c:
+                        c.execute("DELETE FROM sessions WHERE token_hash=?",
+                                  (hashlib.sha256(token.encode()).hexdigest(),))
+                self.send_json({"ok": True}, extra={
+                    "Set-Cookie": "ledger_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+            elif path == "/api/auth/password":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.read_json()
+                with db() as c:
+                    r = c.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+                    if not verify_password(data.get("old_password"), r["pass_hash"]):
+                        return self.send_json({"error": "原密码不对"}, 400)
+                    if len(str(data.get("new_password") or "")) < 4:
+                        return self.send_json({"error": "新密码至少 4 位"}, 400)
+                    c.execute("UPDATE users SET pass_hash=? WHERE id=?",
+                              (hash_password(data["new_password"]), user["id"]))
+                self.send_json({"ok": True})
+            elif path == "/api/users":
+                if not self.require_user(admin=True):
+                    return
+                data = self.read_json()
+                with db() as c:
+                    uid = create_user(c, data.get("name"), data.get("password"),
+                                      data.get("role") or "employee",
+                                      data.get("subjects") or [])
+                    user = user_public(c.execute(
+                        "SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+                self.send_json({"user": user})
+            elif path == "/api/subjects":
+                if not self.require_user(admin=True):
+                    return
+                self.send_json({"subjects": add_subject(self.read_json().get("name"))})
+            elif path == "/api/items":
+                user = self.require_user()
+                if not user:
+                    return
+                rec = normalize_input(self.read_json())
+                if not is_admin(user) or not rec.get("owner"):
+                    rec["owner"] = user["name"]
+                rec.setdefault("confidence", "待确认")
+                rec.setdefault("last_update", datetime.now().strftime("%Y-%m-%d %H:%M"))
+                with db() as c:
+                    m = c.execute("SELECT COALESCE(MAX(sort_order),0) m FROM items").fetchone()["m"]
+                    cur = c.execute("INSERT INTO items(sort_order,%s) VALUES(%s)"
+                                    % (",".join(FIELDS), ",".join("?" * (len(FIELDS) + 1))),
+                                    [m + 1] + [rec.get(f, "") for f in FIELDS])
+                    add_history(c, rec.get("item_id", ""), f"新建：{rec.get('node','')}",
+                                rec.get("evidence", ""), user["name"], rec.get("source_group", ""))
+                    new_id = cur.lastrowid
+                self.send_json({"id": new_id})
+            elif path == "/api/proposals/preview":
+                if not self.require_user():
+                    return
+                data = self.read_json()
+                proposals = data if isinstance(data, list) else data.get("proposals", [])
+                self.send_json({"preview": preview_proposals(proposals, self.current_user())})
+            elif path == "/api/proposals/apply":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.read_json()
+                proposals = data.get("proposals", [])
+                selected = data.get("selected")
+                result = apply_proposals(proposals,
+                                 set(selected) if selected is not None else None, user)
+                if data.get("inbox_names"):
+                    result["inbox_done"] = move_inbox_done(data["inbox_names"])
+                self.send_json(result)
+            elif path == "/api/inbox/upload":
+                if not self.require_user():
+                    return
+                qs = parse_qs(urlparse(self.path).query)
+                raw = self.read_body()
+                if not raw:
+                    return self.send_json({"error": "空文件"}, 400)
+                name = save_inbox_image(raw, (qs.get("name") or [""])[0])
+                self.send_json({"name": name, "path": str((INBOX_DIR / name).resolve())})
+            elif path == "/api/inbox/delete":
+                if not self.require_user():
+                    return
+                self.send_json({"deleted": delete_inbox(self.read_json().get("names", []))})
+            elif path == "/api/inbox/done":
+                if not self.require_user():
+                    return
+                self.send_json({"done": move_inbox_done(self.read_json().get("names", []))})
+            elif path == "/api/inbox/task":
+                if not self.require_user():
+                    return
+                data = self.read_json()
+                self.send_json(build_task(data.get("names", []), data.get("text", "")))
+            elif path == "/api/inbox/ocr":
+                if not self.require_user():
+                    return
+                self.send_json(ocr_inbox(self.read_json().get("name", "")))
+            elif path == "/api/ai/config":
+                if not self.require_user(admin=True):
+                    return
+                data = self.read_json()
+                save_config(api_key=data.get("api_key"), model=data.get("model"),
+                            base_url=data.get("base_url"),
+                            clear_key=bool(data.get("clear_key")),
+                            update_url=data.get("update_url"))
+                self.send_json(ai_config_public())
+            elif path == "/api/ai/recognize":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.read_json()
+                try:
+                    self.send_json(ai_recognize(data.get("names", []), data.get("text", ""), user))
+                except ValueError as e:
+                    record_error(path, e)
+                    self.send_json({"error": redact(str(e)),
+                                    "hint": "点顶部「自检」→「复制诊断信息」发给维护者"}, 400)
+            elif path == "/api/update/apply":
+                if not self.require_user(admin=True):
+                    return
+                result = apply_update()
+                self.send_json(result)
+                if result.get("updated"):
+                    restart_self()
+            elif path == "/api/import-excel":
+                if not self.require_user(admin=True):
+                    return
+                tmp = BASE / "_import.xlsx"
+                tmp.write_bytes(self.read_body())
+                try:
+                    result = import_excel(tmp)
+                finally:
+                    tmp.unlink(missing_ok=True)
+                self.send_json(result)
+            else:
+                self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            self.send_error_json(path, e, 400 if isinstance(e, ValueError) else 500)
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/subjects":
+                if not self.require_user(admin=True):
+                    return
+                data = self.read_json()
+                self.send_json(rename_subject(data.get("old"), data.get("new")))
+            elif path.startswith("/api/users/"):
+                admin = self.require_user(admin=True)
+                if not admin:
+                    return
+                uid = int(path.rsplit("/", 1)[1])
+                data = self.read_json()
+                with db() as c:
+                    r = c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+                    if not r:
+                        return self.send_json({"error": "账号不存在"}, 404)
+                    if "active" in data:
+                        if uid == admin["id"] and not data["active"]:
+                            return self.send_json({"error": "不能停用自己"}, 400)
+                        if not data["active"] and r["role"] == "admin":
+                            n = c.execute("SELECT COUNT(*) n FROM users "
+                                          "WHERE role='admin' AND active=1").fetchone()["n"]
+                            if n <= 1:
+                                return self.send_json({"error": "不能停用最后一个管理员"}, 400)
+                        c.execute("UPDATE users SET active=? WHERE id=?",
+                                  (1 if data["active"] else 0, uid))
+                        if not data["active"]:
+                            c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+                    if data.get("role") in ("admin", "employee"):
+                        if uid == admin["id"] and data["role"] != "admin":
+                            return self.send_json({"error": "不能把自己降为员工"}, 400)
+                        c.execute("UPDATE users SET role=? WHERE id=?", (data["role"], uid))
+                    if "subjects" in data:
+                        c.execute("UPDATE users SET subjects=? WHERE id=?",
+                                  (json.dumps(data["subjects"] or [],
+                                              ensure_ascii=False), uid))
+                    if data.get("password"):
+                        if len(str(data["password"])) < 4:
+                            return self.send_json({"error": "密码至少 4 位"}, 400)
+                        c.execute("UPDATE users SET pass_hash=? WHERE id=?",
+                                  (hash_password(data["password"]), uid))
+                        c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+                    user = user_public(c.execute(
+                        "SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+                self.send_json({"user": user})
+            elif path.startswith("/api/items/"):
+                user = self.require_user()
+                if not user:
+                    return
+                item_id = int(path.rsplit("/", 1)[1])
+                rec = normalize_input(self.read_json())
+                if not rec:
+                    return self.send_json({"error": "没有可保存的字段，请刷新页面重试"}, 400)
+                with db() as c:
+                    old = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+                    if not old:
+                        return self.send_json({"error": "事项不存在"}, 404)
+                    if not can_edit(dict(old), user):
+                        return self.send_json({"error": "这是他人的事项，你不能修改"}, 403)
+                    if not is_admin(user):
+                        rec["owner"] = user["name"]
+                    rec["last_update"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    c.execute("UPDATE items SET %s WHERE id=?"
+                              % ", ".join(f"{f}=?" for f in rec),
+                              list(rec.values()) + [item_id])
+                    if rec.get("node", old["node"]) != (old["node"] or "") or \
+                       rec.get("force_end", old["force_end"]) != (old["force_end"] or ""):
+                        add_history(c, rec.get("item_id", old["item_id"]),
+                                    f"{old['node'] or ''} → {rec.get('node', old['node'] or '')}"
+                                    + ("（结束）" if rec.get("force_end") == "结束" else ""),
+                                    rec.get("evidence", old["evidence"] or ""), user["name"],
+                                    rec.get("source_group", old["source_group"] or ""))
+                self.send_json({"ok": True})
+            else:
+                self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            self.send_error_json(path, e, 400 if isinstance(e, ValueError) else 500)
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/subjects":
+                if not self.require_user(admin=True):
+                    return
+                self.send_json({"subjects": delete_subject(
+                    self.read_json().get("name"))})
+            elif path.startswith("/api/items/"):
+                user = self.require_user()
+                if not user:
+                    return
+                item_id = int(path.rsplit("/", 1)[1])
+                backup_db("before-delete")
+                with db() as c:
+                    old = c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+                    if not old:
+                        return self.send_json({"error": "事项不存在"}, 404)
+                    if not can_edit(dict(old), user):
+                        return self.send_json({"error": "这是他人的事项，你不能删除"}, 403)
+                    c.execute("DELETE FROM items WHERE id=?", (item_id,))
+                    if old:
+                        add_history(c, old["item_id"], f"删除事项：{old['title']}",
+                                    old["evidence"] or "", user["name"], old["source_group"] or "")
+                self.send_json({"ok": True})
+            else:
+                self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            self.send_error_json(path, e, 400 if isinstance(e, ValueError) else 500)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    init_db()
+    def _startup_selfcheck():
+        try:
+            print_selfcheck(run_selfcheck(port=None, network=True))
+        except Exception as e:
+            record_error("startup-selfcheck", e)
+            print(f"启动自检异常（不影响使用）：{redact(str(e))}", flush=True)
+    threading.Thread(target=_startup_selfcheck, daemon=True).start()
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+    server = None
+    for port in range(args.port, args.port + 20):
+        try:
+            server = Server(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            if port == args.port:
+                # 8765 已有旧版在跑：提示用更新脚本，不要悄悄换端口让旧标签页连死服务
+                print(f"端口 {args.port} 已被占用（多半是旧版台账还在运行）。"
+                      "请双击「更新并重启.command」或先关掉旧终端窗口，再启动。", flush=True)
+            continue
+    if server is None:
+        sys.exit("端口被占用，无法启动：请关掉旧版台账终端后重试")
+    global SERVER_PORT, HTTP_SERVER
+    HTTP_SERVER = server
+    SERVER_PORT = server.server_address[1]
+    url = f"http://127.0.0.1:{SERVER_PORT}/"
+    print(f"项目台账 v{VERSION} 已启动：{url}（数据 {DB_PATH}，Ctrl+C 停止）", flush=True)
+    if not args.no_browser:
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

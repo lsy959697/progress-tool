@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""回归测试：发版前一键跑核心链。用临时库/临时配置，不碰真实数据、不联网、不花 API 费用。
+用法：python3 selftest.py   全部通过退出码 0，有失败退出码 1。
+"""
+import io, json, os, sys, tempfile, threading, urllib.error, urllib.request
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+tmp = Path(tempfile.mkdtemp(prefix="ledger-selftest-"))
+os.environ["LEDGER_DB"] = str(tmp / "test.db")
+os.environ["LEDGER_CONFIG"] = str(tmp / "config.json")
+sys.path.insert(0, str(BASE))
+import server  # noqa: E402
+
+RESULTS = []
+
+
+def check(name, fn):
+    try:
+        detail = fn() or ""
+        RESULTS.append((True, name, str(detail)))
+        print(f"✓ {name}" + (f"：{detail}" if detail else ""))
+    except Exception as e:
+        RESULTS.append((False, name, f"{type(e).__name__}: {e}"))
+        print(f"✗ {name}：{type(e).__name__}: {e}")
+
+
+def t_selfcheck():
+    r = server.run_selfcheck(network=False)
+    names = [c["name"] for c in r["checks"]]
+    for must in ("Python 版本", "XML 组件 expat", "Excel 组件 openpyxl",
+                 "SQLite 可写", "截图收件箱 inbox", "备份目录 backups", "AI 配置"):
+        assert must in names, f"缺检查项 {must}"
+    fails = [c for c in r["checks"] if c["status"] == "fail"]
+    assert not fails, f"自检有失败项：{fails}"
+    assert server.SELFCHECK_PATH.exists()
+    return f"v{r['version']} 通过{r['summary']['pass']} 警告{r['summary']['warn']} 失败0"
+
+
+def t_no_expat_friendly():
+    orig = server._import_expat
+    server._import_expat = lambda: (_ for _ in ()).throw(
+        ImportError("No module named expat; use SimpleXMLTreeBuilder instead"))
+    try:
+        r = server.run_selfcheck(network=False)
+    finally:
+        server._import_expat = orig
+    c = [x for x in r["checks"] if x["name"].startswith("XML")][0]
+    assert c["status"] == "fail" and "启动台账" in c["fix"], c
+    return "无 expat 时自检报失败并给出换 Python 的修复建议"
+
+
+def t_cert_friendly():
+    orig = server.urllib.request.urlopen
+    def boom(*a, **k):
+        raise urllib.error.URLError(
+            "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+            "self-signed certificate in certificate chain")
+    server.urllib.request.urlopen = boom
+    try:
+        c = server.check_deepseek_reachable("https://api.deepseek.com")
+    finally:
+        server.urllib.request.urlopen = orig
+    assert c["status"] == "warn" and "curl" in c["fix"], c
+    return "证书失败判为警告并提示自动走系统 curl"
+
+
+def t_network_down():
+    orig = server.urllib.request.urlopen
+    server.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+        urllib.error.URLError("getaddrinfo failed"))
+    try:
+        c = server.check_deepseek_reachable("https://api.deepseek.com")
+    finally:
+        server.urllib.request.urlopen = orig
+    assert c["status"] == "fail" and "网络" in c["fix"], c
+    return "断网判为失败并提示查网络/代理"
+
+
+def make_sample_excel(path):
+    import openpyxl
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "事项台账"
+    ws.append(server.COLUMNS)
+    ws.append(["9001", "中卫", "示例事项", "临时工作", "进行中", "我方", "跟进",
+               "2026-12-30", "", "", "lsy", "示例群", "待确认", "示例原话", "2026-12-30", ""])
+    hs = wb.create_sheet("历史记录"); hs.append(server.HISTORY_COLS)
+    hs.append(["2026-12-30 10:00", "9001", "新建", "示例", "lsy", "示例群"])
+    wb.save(path)
+
+
+def t_import_proposal_export():
+    server.init_db()
+    sample = tmp / "sample.xlsx"; make_sample_excel(sample)
+    r = server.import_excel(sample)
+    assert r["items"] == 1 and r["history"] == 1, r
+    prev = server.preview_proposals([{"action": "update", "事项ID": "9001",
+        "事项": "示例事项", "当前节点": "已推进", "置信状态": "已确认"}])
+    assert prev[0]["kind"] == "update", prev
+    applied = server.apply_proposals(
+        [{"action": "create", "事项ID": "9002", "主体": "检验", "事项": "新示例",
+          "分类": "开票", "当前节点": "待开票", "置信状态": "待确认"}], None)
+    assert applied["created"] == 1, applied
+    out = tmp / "export.xlsx"; exp = server.export_excel(out)
+    assert exp["items"] == 2 and "事项台账" in exp["sheets"], exp
+    v = server.validate(); assert v["total"] == 2, v
+    return "导入1行→提案更新匹配→新建落账→导出2行→校验正常"
+
+
+class FakeResp(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+
+
+def t_ai_mock():
+    server.save_config(api_key="sk-selftest-fake-key-1234")
+    payload = {"choices": [{"message": {"content": json.dumps(
+        [{"action": "create", "事项ID": "9003", "主体": "中卫", "事项": "AI示例",
+          "分类": "临时工作", "当前节点": "已识别", "置信状态": "待确认"}],
+        ensure_ascii=False)}}], "usage": {"total_tokens": 10}}
+    orig = server.urllib.request.urlopen
+    seen = {}
+    def fake(req, timeout=None, context=None):
+        seen["auth"] = req.headers.get("Authorization", "")
+        seen["body"] = json.loads(req.data.decode())
+        return FakeResp(json.dumps(payload).encode())
+    server.urllib.request.urlopen = fake
+    try:
+        r = server.ai_recognize([], "示例聊天文字")
+    finally:
+        server.urllib.request.urlopen = orig
+    assert r["proposals"][0]["事项ID"] == "9003", r
+    assert seen["body"]["model"] == "deepseek-flash", seen["body"].get("model")
+    return "AI mock 返回提案并完成预览匹配（未联网、未花费用）"
+
+
+def t_ai_cert_fallback_curl():
+    payload = {"choices": [{"message": {"content": "[]"}}], "usage": {}}
+    orig_open, orig_run = server.urllib.request.urlopen, server.subprocess.run
+    server.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+        urllib.error.URLError("[SSL: CERTIFICATE_VERIFY_FAILED] self-signed"))
+    class R: returncode = 0; stdout = json.dumps(payload).encode(); stderr = b""
+    server.subprocess.run = lambda *a, **k: R()
+    try:
+        r = server.ai_recognize([], "示例文字")
+    finally:
+        server.urllib.request.urlopen, server.subprocess.run = orig_open, orig_run
+    assert r["proposals"] == [], r
+    return "证书失败时自动改走系统 curl 并拿到结果"
+
+
+def t_diagnostics_redacted():
+    server.record_error("selftest", ValueError(
+        "boom sk-abcdefgh12345678 Bearer abcdefgh12345678"))
+    txt = server.diagnostics_text(network=False)
+    assert "sk-abcdefgh" not in txt and "abcdefgh12345678" not in txt, txt
+    assert server.VERSION in txt and "自检" in txt
+    return "诊断信息含版本/自检/最近错误，且 key 已脱敏"
+
+
+def t_http_save_all_fields():
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    def req(method, path, body=None, raw=None, cookie=""):
+        r = urllib.request.Request(base + path, method=method,
+            data=raw if raw is not None else (json.dumps(body).encode() if body is not None else None),
+            headers={"Content-Type": "application/json", "Cookie": cookie})
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read() or b"{}"), resp.headers
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}"), e.headers
+    try:
+        # 未登录不能进台账；首次引导创建管理员
+        code, d, _h = req("GET", "/api/items")
+        assert code == 401 and d.get("needs_setup"), (code, d)
+        code, d, h = req("POST", "/api/auth/setup",
+                         {"name": "管理员甲", "password": "admin-pass"})
+        assert code == 200 and d["user"]["role"] == "admin", (code, d)
+        admin_cookie = h.get("Set-Cookie", "").split(";")[0]
+        assert admin_cookie.startswith("ledger_session=")
+        code, d, _h = req("POST", "/api/items", {"subject": "中卫", "title": "保存测试",
+                      "category": "临时工作", "confidence": "待确认"},
+                     cookie=admin_cookie)
+        assert code == 200, (code, d); iid = d["id"]
+        full = {f: f"值-{f}" for f in server.FIELDS}
+        full.update({"subject": "检验", "title": "全字段保存", "category": "开票",
+                     "confidence": "已确认", "shot_time": "2026-12-31 09:30",
+                     "force_end": "", "evidence": "长" * 5000, "note": "备注" * 1000})
+        code, d, _h = req("PUT", f"/api/items/{iid}", full, cookie=admin_cookie)
+        assert code == 200 and d.get("ok"), (code, d)
+        code, d, _h = req("GET", "/api/items", cookie=admin_cookie)
+        it = [i for i in d["items"] if i["id"] == iid][0]
+        assert it["title"] == "全字段保存" and len(it["evidence"]) == 5000, it
+        # 坏 JSON / 空字段必须返回 JSON 错误，不能断连接
+        code, d, _h = req("PUT", f"/api/items/{iid}", raw=b"{bad json", cookie=admin_cookie)
+        assert code == 400 and "error" in d, (code, d)
+        code, d, _h = req("PUT", f"/api/items/{iid}", {}, cookie=admin_cookie)
+        assert code == 400 and "error" in d, (code, d)
+        code, d, _h = req("PUT", "/api/items/999999", full, cookie=admin_cookie)
+        assert code == 404, (code, d)
+        # 员工账号 + 权限隔离 + 主体自定义
+        code, d, _h = req("POST", "/api/users",
+                          {"name": "员工乙", "password": "emp-pass",
+                           "role": "employee", "subjects": ["检验"]},
+                          cookie=admin_cookie)
+        assert code == 200, (code, d); emp_id = d["user"]["id"]
+        code, d, h = req("POST", "/api/auth/login",
+                         {"name": "员工乙", "password": "emp-pass"})
+        assert code == 200, (code, d)
+        emp_cookie = h.get("Set-Cookie", "").split(";")[0]
+        code, d, _h = req("GET", "/api/items", cookie=emp_cookie)
+        titles = [i["title"] for i in d["items"]]
+        assert "全字段保存" in titles, titles          # 分配主体检验可见
+        assert "示例事项" not in titles, titles        # 中卫他人事项不可见
+        code, d, _h = req("PUT", f"/api/items/{iid}", full, cookie=emp_cookie)
+        assert code == 403, (code, d)                  # 不能改他人事项
+        code, d, _h = req("POST", "/api/items",
+                          {"subject": "中卫", "title": "员工自己的", "owner": "别人"},
+                          cookie=emp_cookie)
+        assert code == 200, (code, d)
+        code, d, _h = req("GET", "/api/items", cookie=emp_cookie)
+        own = [i for i in d["items"] if i["title"] == "员工自己的"][0]
+        assert own["owner"] == "员工乙", own            # 负责人强制为当前用户
+        code, d, _h = req("GET", "/api/history", cookie=emp_cookie)
+        assert any(hh["operator"] == "员工乙" for hh in d["history"]), d
+        # 停用员工后不能登录
+        code, d, _h = req("PUT", f"/api/users/{emp_id}", {"active": False},
+                          cookie=admin_cookie)
+        assert code == 200, (code, d)
+        code, d, _h = req("POST", "/api/auth/login",
+                          {"name": "员工乙", "password": "emp-pass"})
+        assert code == 401, (code, d)
+        code, d, _h = req("PUT", f"/api/users/{emp_id}", {"active": True},
+                          cookie=admin_cookie)
+        assert code == 200, (code, d)
+        # 主体增删改名
+        code, d, _h = req("POST", "/api/subjects", {"name": "新主体甲"},
+                          cookie=admin_cookie)
+        assert code == 200 and "新主体甲" in d["subjects"], (code, d)
+        code, d, _h = req("PUT", "/api/subjects",
+                          {"old": "检验", "new": "检验改名"}, cookie=admin_cookie)
+        assert code == 200 and d["updated_items"] >= 1, (code, d)
+        code, d, _h = req("GET", "/api/items", cookie=admin_cookie)
+        assert any(i["subject"] == "检验改名" for i in d["items"])
+        assert "检验改名" in d["subjects"]
+        code, d, _h = req("DELETE", "/api/subjects", {"name": "检验改名"},
+                          cookie=admin_cookie)
+        assert code == 400, (code, d)                  # 有事项禁止删
+        code, d, _h = req("DELETE", "/api/subjects", {"name": "新主体甲"},
+                          cookie=admin_cookie)
+        assert code == 200 and "新主体甲" not in d["subjects"], (code, d)
+        # 密码不明文
+        with server.db() as c:
+            stored = c.execute("SELECT pass_hash FROM users WHERE name='管理员甲'"
+                               ).fetchone()["pass_hash"]
+        assert "admin-pass" not in stored and stored.startswith("pbkdf2$")
+        return "未登录401→建管理员→保存全字段→员工隔离/禁改他人/停用→主体增删改名同步→密码哈希"
+    finally:
+        srv.shutdown()
+
+
+def main():
+    print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
+    check("启动自检", t_selfcheck)
+    check("无 expat 报错友好", t_no_expat_friendly)
+    check("证书失败分类", t_cert_friendly)
+    check("断网分类", t_network_down)
+    check("导入/提案/导出核心链", t_import_proposal_export)
+    check("AI 识别 mock", t_ai_mock)
+    check("AI 证书失败 curl 兜底", t_ai_cert_fallback_curl)
+    check("诊断脱敏", t_diagnostics_redacted)
+    check("HTTP 账号权限/主体/保存全字段", t_http_save_all_fields)
+    failed = [r for r in RESULTS if not r[0]]
+    print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
+          + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
