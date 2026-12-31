@@ -10,6 +10,7 @@ tmp = Path(tempfile.mkdtemp(prefix="ledger-selftest-"))
 os.environ["LEDGER_DB"] = str(tmp / "test.db")
 os.environ["LEDGER_CONFIG"] = str(tmp / "config.json")
 os.environ["LEDGER_BACKUP_DIR"] = str(tmp / "backups")
+os.environ["LEDGER_DATA_DIR"] = str(tmp / "data")
 sys.path.insert(0, str(BASE))
 import server  # noqa: E402
 
@@ -652,6 +653,52 @@ def t_update_script_permissions():
          server.fetch_bytes, server.backup_db) = saved
 
 
+
+def t_data_migration_app():
+    legacy = tmp / "old-web-ledger"
+    (legacy / "inbox" / "done").mkdir(parents=True, exist_ok=True)
+    (legacy / "backups" / "auto").mkdir(parents=True, exist_ok=True)
+    (legacy / "ledger.db").write_bytes(b"OLD-DB")
+    (legacy / "config.json").write_text('{"api_key":"sk-test-migrate"}', encoding="utf-8")
+    (legacy / "inbox" / "a.png").write_bytes(b"PNG")
+    (legacy / "backups" / "auto" / "ledger-1.db").write_bytes(b"BK")
+    data = tmp / "fixed-data"
+    mig = server.migrate_legacy_data(base=legacy, data_dir=data,
+                                     db_path=data / "ledger.db",
+                                     inbox_dir=data / "inbox",
+                                     backup_dir=data / "backups")
+    assert "ledger.db" in mig and "config.json" in mig, mig
+    assert (data / "ledger.db").read_bytes() == b"OLD-DB"
+    assert (data / "inbox" / "a.png").exists()
+    assert (data / "backups" / "auto" / "ledger-1.db").exists()
+    # 已有新数据不被旧数据覆盖
+    (data / "ledger.db").write_bytes(b"NEW-DB")
+    mig2 = server.migrate_legacy_data(base=legacy, data_dir=data,
+                                      db_path=data / "ledger.db",
+                                      inbox_dir=data / "inbox",
+                                      backup_dir=data / "backups")
+    assert (data / "ledger.db").read_bytes() == b"NEW-DB", mig2
+    # app 打包结构
+    import make_app
+    app, zp = make_app.build(tmp / "dist")
+    assert (app / "Contents" / "MacOS" / "进度台").exists()
+    assert os.access(app / "Contents" / "MacOS" / "进度台", os.X_OK)
+    assert (app / "Contents" / "Resources" / "app" / "server.py").exists()
+    assert (app / "Contents" / "Resources" / "app" / "vendor").is_dir()
+    assert (app / "Contents" / "Info.plist").exists()
+    assert (app / "Contents" / "Resources" / "AppIcon.icns").exists()
+    names = [str(f.relative_to(app)) for f in app.rglob("*") if f.is_file()]
+    assert not any(n.endswith(("ledger.db", "config.json")) for n in names), names
+    import zipfile as _z
+    with _z.ZipFile(zp) as zf:
+        zn = zf.namelist()
+        assert any(n.endswith("进度台.app/Contents/MacOS/进度台") for n in zn), zn[:5]
+        assert "使用说明.txt" in zn
+        info = [i for i in zf.infolist() if i.filename.endswith("MacOS/进度台")][0]
+        assert (info.external_attr >> 16) & 0o111 == 0o111, oct(info.external_attr >> 16)
+    return "旧数据迁移/不覆盖新数据/app结构/启动器可执行/zip无数据key"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -671,6 +718,7 @@ def main():
     check("API key 固定位置/迁移不丢", t_config_fixed_migration)
     check("首次使用指南/模板下载", t_first_use_guide)
     check("更新后脚本执行权限", t_update_script_permissions)
+    check("固定数据目录迁移/app打包", t_data_migration_app)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

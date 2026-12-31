@@ -10,29 +10,30 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.7"
+VERSION = "1.8.8"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
-DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
-# API key 等配置存程序目录之外的固定位置，更新/覆盖解压/换目录重装都不丢。
-# Windows: %USERPROFILE%\.progress-ledger\config.json；Mac/Linux: ~/.progress-ledger/config.json
-FIXED_CONFIG_PATH = Path.home() / ".progress-ledger" / "config.json"
+# 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
+# app 本体可随便移动/覆盖更新，数据/备份/截图/config 都不动。
+DATA_DIR = Path(os.environ.get("LEDGER_DATA_DIR", Path.home() / ".progress-ledger"))
+DB_PATH = Path(os.environ.get("LEDGER_DB", DATA_DIR / "ledger.db"))
+FIXED_CONFIG_PATH = DATA_DIR / "config.json"
 LEGACY_CONFIG_PATH = BASE / "config.json"  # v1.8.4 及以前的位置，首次自动迁移
 CONFIG_PATH = Path(os.environ["LEDGER_CONFIG"]) if os.environ.get("LEDGER_CONFIG") else FIXED_CONFIG_PATH
-BACKUP_DIR = Path(os.environ.get("LEDGER_BACKUP_DIR", BASE / "backups"))
+BACKUP_DIR = Path(os.environ.get("LEDGER_BACKUP_DIR", DATA_DIR / "backups"))
 AUTO_BACKUP_DIR = BACKUP_DIR / "auto"
 BACKUP_INTERVAL_SEC = int(os.environ.get("LEDGER_BACKUP_INTERVAL_SEC", "3600"))
 BACKUP_MAX_BYTES = int(os.environ.get("LEDGER_BACKUP_MAX_BYTES", str(2 * 1024**3)))
 _BACKUP_LOCK = threading.Lock()
 _BACKUP_STATE = {"last": None, "next": None, "last_file": None, "reason": None}
-INBOX_DIR = BASE / "inbox"
+INBOX_DIR = Path(os.environ.get("LEDGER_INBOX_DIR", DATA_DIR / "inbox"))
 DONE_DIR = INBOX_DIR / "done"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 AI_DEFAULTS = {"model": "deepseek-flash", "base_url": "https://api.deepseek.com"}
 AI_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 AI_MAX_IMAGES = 10
-SELFCHECK_PATH = BASE / "last-selfcheck.json"
-DIAG_LOG_PATH = BASE / "diagnostics.log"
+SELFCHECK_PATH = DATA_DIR / "last-selfcheck.json"
+DIAG_LOG_PATH = DATA_DIR / "diagnostics.log"
 SERVER_PORT = None
 HTTP_SERVER = None
 # 工具内一键更新：固定更新源（manifest version.json）。发版时把 version.json 与 web-ledger.zip
@@ -67,6 +68,83 @@ def fix_script_permissions(base=None):
     return fixed, failed
 
 
+def _legacy_candidates():
+    home = Path.home()
+    cands = [BASE, home / "Desktop" / "web-ledger", home / "Downloads" / "web-ledger",
+             home / "Documents" / "web-ledger", home / "web-ledger"]
+    for pat in ("Desktop/*/ledger.db", "Downloads/*/ledger.db", "Documents/*/ledger.db"):
+        try:
+            cands += [f.parent for f in home.glob(pat)]
+        except OSError:
+            pass
+    seen, out = set(), []
+    for c in cands:
+        try:
+            key = str(c.resolve())
+        except OSError:
+            key = str(c)
+        if key not in seen:
+            seen.add(key); out.append(c)
+    return out
+
+
+def migrate_legacy_data(base=None, data_dir=None, db_path=None,
+                        inbox_dir=None, backup_dir=None):
+    """首次启动把旧散文件目录的数据迁到固定数据目录，不丢数据、不覆盖已有新数据。
+    旧目录候选：程序同目录、桌面/下载/文稿下的 web-ledger 等含 ledger.db 的文件夹，
+    取 ledger.db 最新的一份。返回已迁移项列表。"""
+    data_dir = Path(data_dir) if data_dir else DATA_DIR
+    db_path = Path(db_path) if db_path else DB_PATH
+    inbox_dir = Path(inbox_dir) if inbox_dir else INBOX_DIR
+    backup_dir = Path(backup_dir) if backup_dir else BACKUP_DIR
+    migrated = []
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return migrated
+    legacy = None
+    if base:
+        legacy = Path(base)
+    elif not db_path.exists():
+        best = None
+        for c in _legacy_candidates():
+            f = c / "ledger.db"
+            try:
+                if f.exists() and f.stat().st_size > 0 and f.resolve() != db_path.resolve():
+                    if best is None or f.stat().st_mtime > best.stat().st_mtime:
+                        best = f
+            except OSError:
+                continue
+        legacy = best.parent if best else None
+    if legacy is None:
+        return migrated
+    try:
+        if not db_path.exists() and (legacy / "ledger.db").exists():
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(legacy / "ledger.db", db_path)
+            for suf in ("-wal", "-shm"):
+                side = legacy / ("ledger.db" + suf)
+                if side.exists():
+                    shutil.copy2(side, Path(str(db_path) + suf))
+            migrated.append("ledger.db")
+        cfg_target = data_dir / "config.json"
+        if not cfg_target.exists() and (legacy / "config.json").exists():
+            shutil.copy2(legacy / "config.json", cfg_target)
+            try:
+                os.chmod(cfg_target, 0o600)
+            except OSError:
+                pass
+            migrated.append("config.json")
+        for name, target in (("inbox", inbox_dir), ("backups", backup_dir)):
+            src = legacy / name
+            if src.is_dir() and (not target.exists() or not any(target.iterdir())):
+                shutil.copytree(src, target, dirs_exist_ok=True)
+                migrated.append(name + "/")
+    except OSError as e:
+        record_error("migrate-legacy-data", e)
+    return migrated
+
+
 RECENT_ERRORS = deque(maxlen=20)
 _DIAG_LOCK = threading.Lock()
 
@@ -87,6 +165,7 @@ def record_error(where, exc):
     with _DIAG_LOCK:
         RECENT_ERRORS.append(entry)
         try:
+            DIAG_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
             with open(DIAG_LOG_PATH, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except OSError:
@@ -167,14 +246,15 @@ def run_selfcheck(port=None, network=True):
                              "重新解压完整新版 zip；公司代理证书场景工具还会自动走系统 curl。"))
     # SQLite 可写（临时库，不碰真实数据）
     try:
-        probe = BASE / ".selfcheck-probe.db"
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        probe = DATA_DIR / ".selfcheck-probe.db"
         conn = sqlite3.connect(probe)
         conn.execute("CREATE TABLE t(x)"); conn.execute("INSERT INTO t VALUES(1)")
         conn.commit(); conn.close(); probe.unlink(missing_ok=True)
-        checks.append(_check("SQLite 可写", "pass", f"数据目录可写：{BASE}"))
+        checks.append(_check("SQLite 可写", "pass", f"数据目录可写：{DATA_DIR}（程序目录 {BASE}）"))
     except Exception as e:
         checks.append(_check("SQLite 可写", "fail", f"{e}",
-                             "把工具文件夹移到桌面/文稿等可写位置，别放在只读目录或压缩包里直接运行。"))
+                             f"检查 {DATA_DIR} 权限；数据固定存这里，app 本体可随便移动。"))
     for label, d in (("截图收件箱 inbox", INBOX_DIR), ("备份目录 backups", BACKUP_DIR)):
         try:
             d.mkdir(parents=True, exist_ok=True)
@@ -245,6 +325,7 @@ def run_selfcheck(port=None, network=True):
               "summary": {st: sum(1 for c in checks if c["status"] == st)
                           for st in ("pass", "warn", "fail")}}
     try:
+        SELFCHECK_PATH.parent.mkdir(parents=True, exist_ok=True)
         SELFCHECK_PATH.write_text(json.dumps(result, ensure_ascii=False, indent=2),
                                   encoding="utf-8")
     except OSError:
@@ -2259,7 +2340,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/template-excel":
                 if not self.require_user():
                     return
-                tmp = BASE / "项目台账-模板.xlsx"
+                tmp = DATA_DIR / "项目台账-模板.xlsx"
                 template_excel(tmp)
                 body = tmp.read_bytes()
                 self.send_response(200)
@@ -2273,7 +2354,7 @@ class Handler(BaseHTTPRequestHandler):
                 user = self.require_user()
                 if not user:
                     return
-                tmp = BASE / "项目台账-导出.xlsx"
+                tmp = DATA_DIR / "项目台账-导出.xlsx"
                 export_excel(tmp, user)
                 body = tmp.read_bytes()
                 self.send_response(200)
@@ -2499,7 +2580,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/import-excel":
                 if not self.require_user(admin=True):
                     return
-                tmp = BASE / "_import.xlsx"
+                tmp = DATA_DIR / "_import.xlsx"
                 tmp.write_bytes(self.read_body())
                 try:
                     result = import_excel(tmp)
@@ -2630,6 +2711,9 @@ def main():
     _fixed, _failed = fix_script_permissions()
     if _fixed:
         print(f"已恢复启动脚本执行权限：{'、'.join(_fixed)}", flush=True)
+    _migrated = migrate_legacy_data()
+    if _migrated:
+        print(f"已把旧数据迁移到固定数据目录 {DATA_DIR}：{'、'.join(_migrated)}", flush=True)
     init_db()
     start_backup_thread()
     def _startup_selfcheck():

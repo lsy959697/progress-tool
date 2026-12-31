@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""把进度台打包成单个 Mac 应用「进度台.app」+ zip。
+用法：python3 make_app.py [输出目录]   默认输出到 ../dist/
+app 内部：Contents/MacOS/进度台（启动器）+ Contents/Resources/app/（程序文件）
+数据不在 app 内，固定存 ~/.progress-ledger/，app 可随便移动/覆盖。
+不含任何真实数据/key。
+"""
+import plistlib, shutil, struct, sys, zipfile, zlib
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+APP_NAME = "进度台.app"
+PROGRAM_FILES = ["server.py", "index.html", "selftest.py", "version.json",
+                 "README.md", "Marvis提案提示词.md", "提案示例.json",
+                 "start.sh", "start.bat", "update.sh", "update.bat",
+                 "启动台账.command", "更新并重启.command", "make_app.py"]
+
+LAUNCHER = """#!/bin/bash
+# 进度台启动器：已在运行就直接开页面，不重复起服务
+RES="$(cd "$(dirname "$0")/../Resources/app" && pwd)"
+if curl -s -m 2 "http://127.0.0.1:8765/api/version" >/dev/null 2>&1; then
+  open "http://127.0.0.1:8765/"
+  exit 0
+fi
+PY=""
+for c in /usr/bin/python3 python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+  if [ -x "$(command -v $c 2>/dev/null || echo $c)" ] && $c -c "import xml.parsers.expat" 2>/dev/null; then PY=$c; break; fi
+done
+if [ -z "$PY" ]; then
+  osascript -e 'display alert "进度台" message "没找到可用的 Python3，请安装 python.org 官方版后重试。"' >/dev/null 2>&1
+  exit 1
+fi
+cd "$RES"
+exec "$PY" "$RES/server.py" --port 8765
+"""
+
+GUIDE = """进度台 使用说明
+
+【Mac 安装（一次）】
+1. 解压后把「进度台.app」拖到「应用程序」或桌面。
+2. 第一次打开：右键点 app → 打开（未做 Apple 公证，系统会拦一次，右键打开后以后双击即可）。
+3. 双击启动，浏览器自动打开台账页面；重复双击只开页面，不会重复起服务。
+4. 桌面快捷方式：app 本身放桌面就是快捷方式；或在「应用程序」里选中它按 ⌥⌘ 拖到桌面建替身，也可拖到 Dock 固定。
+
+【数据在哪】
+数据/备份/截图/API key 统一存 ~/.progress-ledger/，不在 app 里。
+旧版散文件目录的数据首次启动自动迁移过去，不丢数据；app 可随便移动、覆盖更新。
+工具内「检查更新」更新 app 内部程序，数据目录不动，更新后自动重启刷新。
+
+【Windows 员工】
+用单个文件夹包：解压后右键 start.bat → 发送到 → 桌面快捷方式，以后双击桌面快捷方式启动。
+数据同样固定存 %USERPROFILE%\\.progress-ledger\\。
+"""
+
+
+def _png(size):
+    """纯标准库画一个图标 PNG：深蓝底 + 白色柱状图。"""
+    rows = []
+    for y in range(size):
+        row = bytearray()
+        for x in range(size):
+            r = int(24 + 30 * y / size); g = int(70 + 40 * y / size); b = 190
+            # 三根柱
+            for i, h in enumerate((0.35, 0.55, 0.8)):
+                x0 = size * (0.22 + i * 0.22); x1 = x0 + size * 0.13
+                if x0 <= x <= x1 and y >= size * (0.85 - h) and y <= size * 0.85:
+                    r, g, b = 255, 255, 255
+            row += bytes((r, g, b, 255))
+        rows.append(b"\x00" + bytes(row))
+    raw = b"".join(rows)
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _icns():
+    parts = []
+    for tag, size in ((b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)):
+        png = _png(size)
+        parts.append(tag + struct.pack(">I", len(png) + 8) + png)
+    body = b"".join(parts)
+    return b"icns" + struct.pack(">I", len(body) + 8) + body
+
+
+def build(out_dir):
+    out_dir = Path(out_dir)
+    app = out_dir / APP_NAME
+    if app.exists():
+        shutil.rmtree(app)
+    macos = app / "Contents" / "MacOS"
+    res_app = app / "Contents" / "Resources" / "app"
+    macos.mkdir(parents=True)
+    res_app.mkdir(parents=True)
+    launcher = macos / "进度台"
+    launcher.write_text(LAUNCHER, encoding="utf-8")
+    launcher.chmod(0o755)
+    for name in PROGRAM_FILES:
+        src = BASE / name
+        if src.exists():
+            shutil.copy2(src, res_app / name)
+    shutil.copytree(BASE / "vendor", res_app / "vendor",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    for f in res_app.iterdir():
+        if f.suffix.lower() in (".command", ".sh", ".bat"):
+            f.chmod(0o755)
+    (app / "Contents" / "Resources" / "AppIcon.icns").write_bytes(_icns())
+    plist = {
+        "CFBundleName": "进度台",
+        "CFBundleDisplayName": "进度台",
+        "CFBundleIdentifier": "com.jd.progress-ledger",
+        "CFBundleVersion": "1.8.8",
+        "CFBundleShortVersionString": "1.8.8",
+        "CFBundleExecutable": "进度台",
+        "CFBundleIconFile": "AppIcon",
+        "CFBundlePackageType": "APPL",
+        "LSMinimumSystemVersion": "11.0",
+        "NSHighResolutionCapable": True,
+    }
+    with open(app / "Contents" / "Info.plist", "wb") as f:
+        plistlib.dump(plist, f)
+    guide = out_dir / "使用说明.txt"
+    guide.write_text(GUIDE, encoding="utf-8")
+    zip_path = out_dir / "进度台.app.zip"
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in sorted(app.rglob("*")):
+            if f.is_file():
+                info = zipfile.ZipInfo(str(f.relative_to(out_dir)))
+                info.external_attr = (f.stat().st_mode & 0xFFFF) << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(info, f.read_bytes())
+        info = zipfile.ZipInfo("使用说明.txt")
+        info.external_attr = 0o644 << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        zf.writestr(info, GUIDE.encode("utf-8"))
+    return app, zip_path
+
+
+if __name__ == "__main__":
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else BASE.parent / "dist"
+    app, zp = build(out)
+    print(f"已打包：{app}")
+    print(f"交付 zip：{zp}（{zp.stat().st_size} 字节）")

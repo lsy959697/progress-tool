@@ -1,1 +1,1 @@
-{"version": "1.8.7", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "修复更新后启动脚本无执行权限：更新覆盖/回滚/启动时自动恢复 .command/.sh 执行位"}
+{"version": "1.8.8", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "单文件 app 包：数据固定存 ~/.progress-ledger 自动迁移旧数据，更新适配 app 结构"}
