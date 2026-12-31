@@ -584,6 +584,74 @@ def t_first_use_guide():
     return "模板表头/下拉/示例/说明/公式+指南双路线/清单/按钮+顶部无重复入口/数据引入兜底保留"
 
 
+
+def t_update_script_permissions():
+    import io as _io, stat, zipfile as _zip
+    work = tmp / "upd-tool"
+    work.mkdir(parents=True, exist_ok=True)
+    # 旧版目录：脚本本来可执行
+    for name in ("启动台账.command", "更新并重启.command", "start.sh", "update.sh"):
+        f = work / name
+        f.write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+        os.chmod(f, 0o755)
+    (work / "server.py").write_text('VERSION = "1.0.0"\n', encoding="utf-8")
+    (work / "index.html").write_text("old", encoding="utf-8")
+
+    def make_pkg(server_src):
+        buf = _io.BytesIO()
+        with _zip.ZipFile(buf, "w") as zf:
+            for name, content in (("server.py", server_src),
+                                  ("index.html", "new"),
+                                  ("启动台账.command", "#!/bin/sh\necho new\n"),
+                                  ("更新并重启.command", "#!/bin/sh\necho new\n"),
+                                  ("start.sh", "#!/bin/sh\necho new\n"),
+                                  ("update.sh", "#!/bin/sh\necho new\n"),
+                                  ("start.bat", "@echo new\r\n")):
+                info = _zip.ZipInfo(name)
+                info.external_attr = 0o644 << 16  # 更新包脚本无执行位
+                zf.writestr(info, content)
+        return buf.getvalue()
+
+    good_src = (BASE / "server.py").read_text(encoding="utf-8").replace(
+        f'VERSION = "{server.VERSION}"', 'VERSION = "9.9.9"', 1)
+    saved = (server.BASE, server.BACKUP_DIR, server.check_update,
+             server.fetch_bytes, server.backup_db)
+    try:
+        server.BASE = work
+        server.BACKUP_DIR = tmp / "upd-backups"
+        server.backup_db = lambda *a, **k: None
+        server.check_update = lambda: {"has_update": True, "latest": "9.9.9",
+                                       "zip_url": "https://example.invalid/x.zip",
+                                       "notes": "test"}
+        server.fetch_bytes = lambda url, timeout=60: make_pkg(good_src)
+        r = server.apply_update()
+        assert r["updated"] and r["to"] == "9.9.9", r
+        for name in ("启动台账.command", "更新并重启.command", "start.sh", "update.sh", "start.bat"):
+            mode = (work / name).stat().st_mode
+            assert mode & 0o111 == 0o111, f"更新后 {name} 无执行位 {oct(mode)}"
+            assert os.access(work / name, os.X_OK), name
+        assert "echo new" in (work / "启动台账.command").read_text(encoding="utf-8")
+        # 回滚：坏语法更新包 -> 回滚旧版且脚本仍可执行
+        server.fetch_bytes = lambda url, timeout=60: make_pkg(
+            'VERSION = "9.9.10"\ndef broken(:\n')
+        try:
+            server.apply_update()
+            raise AssertionError("坏包应触发回滚报错")
+        except ValueError as e:
+            assert "回滚" in str(e), e
+        for name in ("启动台账.command", "start.sh"):
+            assert os.access(work / name, os.X_OK), f"回滚后 {name} 不可执行"
+        # 启动自修复：手动去掉执行位后 fix 应恢复
+        os.chmod(work / "启动台账.command", 0o644)
+        fixed, failed = server.fix_script_permissions(work)
+        assert "启动台账.command" in fixed and not failed, (fixed, failed)
+        assert os.access(work / "启动台账.command", os.X_OK)
+        return "无执行位更新包覆盖后脚本可执行/坏包回滚仍可执行/启动自修复"
+    finally:
+        (server.BASE, server.BACKUP_DIR, server.check_update,
+         server.fetch_bytes, server.backup_db) = saved
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -602,6 +670,7 @@ def main():
     check("员工统计/前台角色区分", t_employee_stats_role_ui)
     check("API key 固定位置/迁移不丢", t_config_fixed_migration)
     check("首次使用指南/模板下载", t_first_use_guide)
+    check("更新后脚本执行权限", t_update_script_permissions)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

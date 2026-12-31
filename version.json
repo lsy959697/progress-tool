@@ -1,1 +1,1 @@
-{"version": "1.8.6", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "新增首次使用指南：截图批量识别/Excel模板双路线把微信存量变规范台账"}
+{"version": "1.8.7", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "修复更新后启动脚本无执行权限：更新覆盖/回滚/启动时自动恢复 .command/.sh 执行位"}

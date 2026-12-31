@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.6"
+VERSION = "1.8.7"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
@@ -41,6 +41,32 @@ DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/lsy959697/progress-tool/
 RUNTIME_SKIP = {"ledger.db", "config.json", "inbox", "backups", "diagnostics.log",
                 "last-selfcheck.json", "__pycache__", "_import.xlsx", "项目台账-导出.xlsx",
                 "项目台账-模板.xlsx"}
+SCRIPT_EXTS = {".command", ".sh", ".bat"}
+
+
+def fix_script_permissions(base=None):
+    """恢复启动/更新脚本执行位。更新包经 zip 覆盖后 .command/.sh 常丢执行位，
+    双击会报「没有正确的访问权限」；覆盖完成、回滚、服务启动时都调用本函数修复。
+    返回 (已修复文件名列表, 失败文件名列表)。"""
+    base = Path(base) if base else BASE
+    fixed, failed = [], []
+    try:
+        items = list(base.iterdir())
+    except OSError:
+        return fixed, failed
+    for item in items:
+        if not item.is_file() or item.suffix.lower() not in SCRIPT_EXTS:
+            continue
+        try:
+            mode = item.stat().st_mode
+            if mode & 0o111 != 0o111:
+                os.chmod(item, 0o755)
+                fixed.append(item.name)
+        except OSError:
+            failed.append(item.name)
+    return fixed, failed
+
+
 RECENT_ERRORS = deque(maxlen=20)
 _DIAG_LOCK = threading.Lock()
 
@@ -184,6 +210,22 @@ def run_selfcheck(port=None, network=True):
     except Exception as e:
         checks.append(_check("每小时自动备份", "warn", f"检查失败：{e}",
                              "到「账号与主体」→「自动备份」点「立即备份」确认。"))
+    try:
+        fixed, failed = fix_script_permissions()
+        scripts = [i.name for i in BASE.iterdir()
+                   if i.is_file() and i.suffix.lower() in SCRIPT_EXTS]
+        not_exec = [n for n in scripts if not os.access(BASE / n, os.X_OK)]
+        if failed or not_exec:
+            checks.append(_check("启动脚本执行权限", "warn",
+                                 f"脚本 {scripts}，未能恢复执行位：{failed or not_exec}",
+                                 "在终端对工具目录执行 chmod +x *.command *.sh 后再双击启动。"))
+        else:
+            checks.append(_check("启动脚本执行权限", "pass",
+                                 f"{len(scripts)} 个启动/更新脚本可执行"
+                                 + (f"（本次已自动修复：{'、'.join(fixed)}）" if fixed else "")))
+    except Exception as e:
+        checks.append(_check("启动脚本执行权限", "warn", f"检查失败：{e}",
+                             "双击启动脚本若报无权限，在终端执行 chmod +x *.command *.sh。"))
     cfg = load_config()
     if cfg.get("api_key"):
         checks.append(_check("AI 配置", "pass",
@@ -1907,6 +1949,7 @@ def _restore_program_files(backup_dir):
             shutil.copytree(item, target)
         else:
             shutil.copy2(item, target)
+    fix_script_permissions()  # 回滚后同样恢复脚本执行位
 
 
 def apply_update():
@@ -1927,6 +1970,8 @@ def apply_update():
             os.replace(tmp, target)
         # 新代码语法自检，不过则回滚
         compile((BASE / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
+        # zip 覆盖会丢 .command/.sh 执行位，自重启前恢复，确保下次双击能启动
+        fix_script_permissions()
     except Exception as e:
         _restore_program_files(backup_dir)
         raise ValueError(f"更新写入失败，已回滚到 v{VERSION}（数据未动）：{e}")
@@ -2582,6 +2627,9 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
+    _fixed, _failed = fix_script_permissions()
+    if _fixed:
+        print(f"已恢复启动脚本执行权限：{'、'.join(_fixed)}", flush=True)
     init_db()
     start_backup_thread()
     def _startup_selfcheck():
