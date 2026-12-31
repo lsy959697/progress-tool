@@ -10,11 +10,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.4"
+VERSION = "1.8.5"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
-CONFIG_PATH = Path(os.environ.get("LEDGER_CONFIG", BASE / "config.json"))
+# API key 等配置存程序目录之外的固定位置，更新/覆盖解压/换目录重装都不丢。
+# Windows: %USERPROFILE%\.progress-ledger\config.json；Mac/Linux: ~/.progress-ledger/config.json
+FIXED_CONFIG_PATH = Path.home() / ".progress-ledger" / "config.json"
+LEGACY_CONFIG_PATH = BASE / "config.json"  # v1.8.4 及以前的位置，首次自动迁移
+CONFIG_PATH = Path(os.environ["LEDGER_CONFIG"]) if os.environ.get("LEDGER_CONFIG") else FIXED_CONFIG_PATH
 BACKUP_DIR = Path(os.environ.get("LEDGER_BACKUP_DIR", BASE / "backups"))
 AUTO_BACKUP_DIR = BACKUP_DIR / "auto"
 BACKUP_INTERVAL_SEC = int(os.environ.get("LEDGER_BACKUP_INTERVAL_SEC", "3600"))
@@ -182,7 +186,8 @@ def run_selfcheck(port=None, network=True):
     cfg = load_config()
     if cfg.get("api_key"):
         checks.append(_check("AI 配置", "pass",
-                             f"已配置 key（…{cfg['api_key'][-4:]}），模型 {cfg['model']}"))
+                             f"已配置 key（…{cfg['api_key'][-4:]}），模型 {cfg['model']}，"
+                             f"配置固定存 {CONFIG_PATH}，更新不丢"))
     else:
         checks.append(_check("AI 配置", "warn", "未配置 DeepSeek API key",
                              "数据引入页展开「AI 设置」填 key；不填可用手动任务单。"))
@@ -1465,18 +1470,45 @@ def ocr_inbox(name):
 
 # ---------- AI 自动识别（DeepSeek，OpenAI 兼容） ----------
 
+def _read_config_file(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_config_file(cfg):
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass
+
+
 def load_config():
     cfg = dict(AI_DEFAULTS)
     cfg["api_key"] = ""
     cfg["update_url"] = os.environ.get("LEDGER_UPDATE_URL", DEFAULT_UPDATE_URL)
-    try:
-        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            for k in ("api_key", "model", "base_url", "update_url"):
-                if str(data.get(k, "")).strip():
-                    cfg[k] = str(data[k]).strip()
-    except (OSError, ValueError):
-        pass
+    data = _read_config_file(CONFIG_PATH)
+    # 首次迁移：固定位置没 key、旧程序目录 config.json 有，则把旧配置迁到固定位置。
+    # 之后更新/覆盖解压/换目录都不再丢 key；旧文件保留不删作兜底。
+    if not str(data.get("api_key", "")).strip() and CONFIG_PATH != LEGACY_CONFIG_PATH:
+        legacy = _read_config_file(LEGACY_CONFIG_PATH)
+        if str(legacy.get("api_key", "")).strip():
+            merged = dict(legacy)
+            merged.update({k: v for k, v in data.items() if str(v).strip()})
+            if not str(merged.get("api_key", "")).strip():
+                merged["api_key"] = legacy["api_key"]
+            try:
+                _write_config_file(merged)
+                data = merged
+            except OSError:
+                data = merged  # 写不进去也先用旧 key，本次运行不丢
+    for k in ("api_key", "model", "base_url", "update_url"):
+        if str(data.get(k, "")).strip():
+            cfg[k] = str(data[k]).strip()
     return cfg
 
 
@@ -1492,11 +1524,7 @@ def save_config(api_key=None, model=None, base_url=None, clear_key=False, update
         cfg["base_url"] = base_url.strip().rstrip("/")
     if update_url is not None:
         cfg["update_url"] = update_url.strip()
-    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except OSError:
-        pass
+    _write_config_file(cfg)
     return cfg
 
 
@@ -1505,6 +1533,7 @@ def ai_config_public():
     key = cfg.get("api_key", "")
     return {"configured": bool(key), "key_tail": key[-4:] if key else "",
             "model": cfg["model"], "base_url": cfg["base_url"],
+            "config_path": str(CONFIG_PATH),
             "update_url": cfg.get("update_url", DEFAULT_UPDATE_URL), "version": VERSION}
 
 

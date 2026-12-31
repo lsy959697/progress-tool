@@ -1,1 +1,1 @@
-{"version": "1.8.4", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "管理员员工统计（每周/每月表图）+员工前台与管理员界面彻底区分"}
+{"version": "1.8.5", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "API key 固定存用户目录，更新/覆盖/重装不丢，旧key自动迁移"}

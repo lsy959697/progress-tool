@@ -298,7 +298,7 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
         <button onclick="saveAiConfig()">保存设置</button>
         <button style="color:var(--redtext)" onclick="clearAiKey()">清除 key</button>
       </div>
-      <p class="muted">key 只存本机工具目录 config.json，不回显明文。注意 deepseek-v4-pro 不支持图片，请用 deepseek-flash。</p>
+      <p class="muted">key 固定存本机用户目录 <span id="aiCfgPath">~/.progress-ledger/config.json</span>，更新/覆盖/重装都不丢，不回显明文。注意 deepseek-v4-pro 不支持图片，请用 deepseek-flash。</p>
     </div>
   </details>
   <div class="step">手动兜底 · 生成 Marvis 任务单</div>
@@ -1155,6 +1155,7 @@ async function loadAiConfig(){
   try{const c=await api("/api/ai/config");
     $("aiModel").value=c.model;$("aiBase").value=c.base_url;
     $("aiCfgState").textContent=c.configured?`（已配置 key …${c.key_tail}）`:"（未配置 key）";
+    if(c.config_path&&$("aiCfgPath"))$("aiCfgPath").textContent=c.config_path;
   }catch(e){}
 }
 async function saveAiConfig(){

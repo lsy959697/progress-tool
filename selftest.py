@@ -526,6 +526,31 @@ def t_employee_stats_role_ui():
 
 
 
+def t_config_fixed_migration():
+    old_cfg, old_legacy = server.CONFIG_PATH, server.LEGACY_CONFIG_PATH
+    try:
+        fixed = tmp / "home" / ".progress-ledger" / "config.json"
+        legacy = tmp / "old-tool" / "config.json"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(json.dumps({"api_key": "sk-testlegacy1234",
+                                      "model": "deepseek-flash"}), encoding="utf-8")
+        server.CONFIG_PATH, server.LEGACY_CONFIG_PATH = fixed, legacy
+        cfg = server.load_config()  # 首次自动迁移旧 key 到固定位置
+        assert cfg["api_key"] == "sk-testlegacy1234", cfg
+        assert fixed.exists() and "sk-testlegacy1234" in fixed.read_text(encoding="utf-8")
+        pub = server.ai_config_public()
+        assert pub["configured"] and pub["key_tail"] == "1234" and pub["config_path"] == str(fixed)
+        # 模拟覆盖解压新版到新目录：旧目录 config 没了，固定位置 key 仍在
+        legacy.unlink()
+        server.LEGACY_CONFIG_PATH = tmp / "new-tool" / "config.json"
+        assert server.load_config()["api_key"] == "sk-testlegacy1234"
+        server.save_config(api_key="sk-testnewkey5678")
+        assert server.load_config()["api_key"] == "sk-testnewkey5678"
+        return "旧key自动迁移/覆盖新目录不丢/已配置状态+路径"
+    finally:
+        server.CONFIG_PATH, server.LEGACY_CONFIG_PATH = old_cfg, old_legacy
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -542,6 +567,7 @@ def main():
     check("统计区/实时日历", t_stats_calendar)
     check("事项转移/离职交接", t_transfers_handover)
     check("员工统计/前台角色区分", t_employee_stats_role_ui)
+    check("API key 固定位置/迁移不丢", t_config_fixed_migration)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")
