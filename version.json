@@ -1,1 +1,1 @@
-{"version": "1.8.0", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "工具内一键更新：有新版顶部红点，点更新自动重启刷新"}
+{"version": "1.8.1", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "每小时自动备份：导入后开启，保留48份+14天每天一份，可下载/恢复"}

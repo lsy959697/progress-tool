@@ -9,6 +9,7 @@ BASE = Path(__file__).resolve().parent
 tmp = Path(tempfile.mkdtemp(prefix="ledger-selftest-"))
 os.environ["LEDGER_DB"] = str(tmp / "test.db")
 os.environ["LEDGER_CONFIG"] = str(tmp / "config.json")
+os.environ["LEDGER_BACKUP_DIR"] = str(tmp / "backups")
 sys.path.insert(0, str(BASE))
 import server  # noqa: E402
 
@@ -261,6 +262,58 @@ def t_http_save_all_fields():
         srv.shutdown()
 
 
+def t_auto_backup():
+    import time as _time
+    from datetime import datetime, timedelta
+    # 导入/落账已触发自动备份（核心链测试后应有备份）
+    st = server.backup_status()
+    assert st["has_data"] and st["count"] >= 1, st
+    assert st["last_time"] and st["age_hours"] <= 2, st
+    # 立即备份生成新文件
+    name = server.make_auto_backup("manual")
+    assert name and (server.AUTO_BACKUP_DIR / name).exists(), name
+    # 每小时线程逻辑：间隔改短后自动产生备份
+    orig_interval = server.BACKUP_INTERVAL_SEC
+    server.BACKUP_INTERVAL_SEC = 1
+    before = server.backup_status()["count"]
+    server.start_backup_thread()
+    _time.sleep(2.6)
+    server.BACKUP_INTERVAL_SEC = orig_interval
+    after = server.backup_status()["count"]
+    assert after > before, (before, after)
+    # 轮转：造 60 份旧小时备份 + 20 天前每天一份，应删到保留规则内
+    import shutil as _sh
+    src = server.AUTO_BACKUP_DIR / server.list_auto_backups()[0]["name"]
+    now = datetime.now()
+    for h in range(3, 63):
+        t = now - timedelta(hours=h)
+        _sh.copy2(src, server.AUTO_BACKUP_DIR / f"ledger-{t:%Y%m%d-%H%M}.db")
+    for d in range(15, 25):
+        t = now - timedelta(days=d)
+        _sh.copy2(src, server.AUTO_BACKUP_DIR / f"ledger-{t:%Y%m%d}-0800.db")
+    server._rotate_backups(now)
+    names = [b["name"] for b in server.list_auto_backups()]
+    assert len(names) <= 48 + 14, len(names)
+    old_day = (now - timedelta(days=20)).strftime("%Y%m%d")
+    assert not any(old_day in n for n in names), names
+    # 恢复：备份后加一行，恢复应回到备份时行数，且恢复前自动备份当前库
+    snap = server.make_auto_backup("manual")
+    with server.db() as c:
+        n0 = c.execute("SELECT COUNT(*) n FROM items").fetchone()["n"]
+        c.execute("INSERT INTO items(sort_order,item_id,subject,title) VALUES(9999,'9999','中卫','恢复测试行')")
+    r = server.restore_auto_backup(snap)
+    assert r["restored"] == snap and r["pre_backup"], r
+    with server.db() as c:
+        n1 = c.execute("SELECT COUNT(*) n FROM items").fetchone()["n"]
+        assert not c.execute("SELECT 1 FROM items WHERE item_id='9999'").fetchone()
+    assert n1 == n0, (n0, n1)
+    # 自检含备份项且通过
+    sc = server.run_selfcheck(network=False)
+    bc = [c for c in sc["checks"] if c["name"] == "每小时自动备份"]
+    assert bc and bc[0]["status"] == "pass", bc
+    return f"导入触发+立即+短间隔线程+轮转保留{len(names)}份+恢复回滚{n0}行一致+自检通过"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -272,6 +325,7 @@ def main():
     check("AI 证书失败 curl 兜底", t_ai_cert_fallback_curl)
     check("诊断脱敏", t_diagnostics_redacted)
     check("HTTP 账号权限/主体/保存全字段", t_http_save_all_fields)
+    check("每小时自动备份/轮转/恢复", t_auto_backup)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

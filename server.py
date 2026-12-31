@@ -10,12 +10,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
 CONFIG_PATH = Path(os.environ.get("LEDGER_CONFIG", BASE / "config.json"))
-BACKUP_DIR = BASE / "backups"
+BACKUP_DIR = Path(os.environ.get("LEDGER_BACKUP_DIR", BASE / "backups"))
+AUTO_BACKUP_DIR = BACKUP_DIR / "auto"
+BACKUP_INTERVAL_SEC = int(os.environ.get("LEDGER_BACKUP_INTERVAL_SEC", "3600"))
+BACKUP_MAX_BYTES = int(os.environ.get("LEDGER_BACKUP_MAX_BYTES", str(2 * 1024**3)))
+_BACKUP_LOCK = threading.Lock()
+_BACKUP_STATE = {"last": None, "next": None, "last_file": None, "reason": None}
 INBOX_DIR = BASE / "inbox"
 DONE_DIR = INBOX_DIR / "done"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
@@ -158,6 +163,22 @@ def run_selfcheck(port=None, network=True):
     else:
         checks.append(_check("本地端口", "warn", "服务尚未监听（启动自检阶段）",
                              "启动后在界面点「自检」可复查。"))
+    # 自动备份新鲜度：最近备份应在 2 小时内
+    try:
+        bs = backup_status()
+        if not bs["has_data"]:
+            checks.append(_check("每小时自动备份", "warn", "尚未导入数据",
+                                 "导入 Excel 台账后自动开启每小时备份，导入/落账时也会立即备份。"))
+        elif bs["last_time"] and bs["age_hours"] is not None and bs["age_hours"] <= 2:
+            checks.append(_check("每小时自动备份", "pass",
+                                 f"最近备份 {bs['last_time']}，共 {bs['count']} 份，下次 {bs['next_time'] or '—'}"))
+        else:
+            checks.append(_check("每小时自动备份", "warn",
+                                 f"最近备份 {bs['last_time'] or '无'}，已超过 2 小时",
+                                 "到「账号与主体」→「自动备份」点「立即备份」；若反复出现，把诊断发给维护者。"))
+    except Exception as e:
+        checks.append(_check("每小时自动备份", "warn", f"检查失败：{e}",
+                             "到「账号与主体」→「自动备份」点「立即备份」确认。"))
     cfg = load_config()
     if cfg.get("api_key"):
         checks.append(_check("AI 配置", "pass",
@@ -447,6 +468,167 @@ def backup_db(tag="auto"):
     return None
 
 
+# ---------- 每小时自动备份 ----------
+# 导入数据后开启：启动/导入/提案落账立即备份，运行期间每小时一份。
+# 保留最近 48 份小时备份 + 最近 14 天每天首份，总量上限保护。
+
+def _has_data():
+    try:
+        if not DB_PATH.exists() or DB_PATH.stat().st_size == 0:
+            return False
+        with db() as c:
+            return c.execute("SELECT COUNT(*) n FROM items").fetchone()["n"] > 0
+    except Exception:
+        return False
+
+
+def _parse_backup_time(name):
+    m = re.match(r"ledger-(\d{8})-(\d{4})(?:-\d+)?\.db$", name)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M")
+    except ValueError:
+        return None
+
+
+def list_auto_backups():
+    if not AUTO_BACKUP_DIR.exists():
+        return []
+    out = []
+    for f in AUTO_BACKUP_DIR.glob("ledger-*.db"):
+        t = _parse_backup_time(f.name)
+        if t is None:
+            continue
+        out.append({"name": f.name, "time": t.strftime("%Y-%m-%d %H:%M"),
+                    "ts": t.timestamp(), "size": f.stat().st_size})
+    return sorted(out, key=lambda x: x["ts"], reverse=True)
+
+
+def _rotate_backups(now=None):
+    now = now or datetime.now()
+    backups = list_auto_backups()  # 新→旧
+    keep = {b["name"] for b in backups[:48]}
+    # 最近 14 天每天首份（当天最早一份）
+    by_day = {}
+    for b in backups:
+        day = b["time"][:10]
+        if day not in by_day or b["ts"] < by_day[day]["ts"]:
+            by_day[day] = b
+    cutoff = (now - timedelta(days=14)).date().isoformat()
+    for day, b in by_day.items():
+        if day >= cutoff:
+            keep.add(b["name"])
+    removed = 0
+    for b in backups:
+        if b["name"] not in keep:
+            try:
+                (AUTO_BACKUP_DIR / b["name"]).unlink(); removed += 1
+            except OSError:
+                pass
+    # 总量上限：超了从最旧删起，至少留最新 1 份
+    backups = list_auto_backups()
+    total = sum(b["size"] for b in backups)
+    for b in reversed(backups):
+        if total <= BACKUP_MAX_BYTES or len(backups) <= 1:
+            break
+        try:
+            (AUTO_BACKUP_DIR / b["name"]).unlink()
+            total -= b["size"]; backups.remove(b); removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def make_auto_backup(reason="hourly", now=None):
+    """SQLite backup API 一致性备份到 backups/auto/。无数据时跳过返回 None。"""
+    if not _has_data():
+        return None
+    now = now or datetime.now()
+    with _BACKUP_LOCK:
+        AUTO_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        base = f"ledger-{now:%Y%m%d-%H%M}"
+        dest = AUTO_BACKUP_DIR / f"{base}.db"
+        n = 2
+        while dest.exists():
+            dest = AUTO_BACKUP_DIR / f"{base}-{n}.db"; n += 1
+        tmp = AUTO_BACKUP_DIR / (dest.name + ".tmp")
+        src = sqlite3.connect(DB_PATH, timeout=15)
+        try:
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        tmp.replace(dest)
+        _rotate_backups(now)
+        _BACKUP_STATE.update({"last": now, "last_file": dest.name, "reason": reason,
+                              "next": now + timedelta(seconds=BACKUP_INTERVAL_SEC)})
+        return dest.name
+
+
+def backup_status():
+    backups = list_auto_backups()
+    last = backups[0] if backups else None
+    nxt = _BACKUP_STATE.get("next")
+    if nxt is None and last:
+        nxt = datetime.fromtimestamp(last["ts"]) + timedelta(seconds=BACKUP_INTERVAL_SEC)
+    age = None
+    if last:
+        age = round((datetime.now().timestamp() - last["ts"]) / 3600, 2)
+    return {"has_data": _has_data(), "count": len(backups),
+            "last_time": last["time"] if last else None,
+            "last_file": last["name"] if last else None,
+            "age_hours": age,
+            "next_time": nxt.strftime("%Y-%m-%d %H:%M") if nxt else None,
+            "interval_hours": BACKUP_INTERVAL_SEC / 3600,
+            "total_bytes": sum(b["size"] for b in backups),
+            "backups": [{k: b[k] for k in ("name", "time", "size")} for b in backups]}
+
+
+def restore_auto_backup(name):
+    """恢复自动备份：先备份当前库，再原子替换。仅限 backups/auto 内文件。"""
+    safe = Path(str(name or "")).name
+    src_file = AUTO_BACKUP_DIR / safe
+    if _parse_backup_time(safe) is None or not src_file.exists():
+        raise ValueError("备份文件不存在，请刷新备份列表后重试")
+    # 校验是可用 SQLite 且含 items 表
+    try:
+        c = sqlite3.connect(f"file:{src_file}?mode=ro", uri=True)
+        c.execute("SELECT COUNT(*) FROM items").fetchone(); c.close()
+    except Exception:
+        raise ValueError("该备份文件损坏或不是台账备份，已中止恢复（当前数据未动）")
+    pre = backup_db("before-restore")
+    with _BACKUP_LOCK:
+        tmp = DB_PATH.with_suffix(".db.restore-tmp")
+        shutil.copy2(src_file, tmp)
+        for suf in ("-wal", "-shm"):
+            Path(str(DB_PATH) + suf).unlink(missing_ok=True)
+        tmp.replace(DB_PATH)
+    init_db()
+    return {"restored": safe, "pre_backup": pre}
+
+
+def start_backup_thread():
+    def loop():
+        try:
+            name = make_auto_backup("startup")
+            if name:
+                print(f"自动备份完成：backups/auto/{name}（此后每小时一份）", flush=True)
+        except Exception as e:
+            record_error("auto-backup-startup", e)
+        while True:
+            _BACKUP_STATE["next"] = datetime.now() + timedelta(seconds=BACKUP_INTERVAL_SEC)
+            threading.Event().wait(BACKUP_INTERVAL_SEC)
+            try:
+                make_auto_backup("hourly")
+            except Exception as e:
+                record_error("auto-backup", e)
+    threading.Thread(target=loop, daemon=True, name="auto-backup").start()
+
+
 def parse_dt(v):
     """把各种日期表示统一成 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'，解析不了返回原样字符串。"""
     if v is None or v == "":
@@ -565,8 +747,10 @@ def import_excel(path):
                       [rec[f] for f in HISTORY_FIELDS])
         c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('subjects',?)",
                   (json.dumps(subjects, ensure_ascii=False),))
+    auto = make_auto_backup("import")
     return {"items": len(items), "ended": sum(1 for i in items if i["force_end"] == "结束"),
-            "history": len(history), "subjects": subjects, "backup": backup}
+            "history": len(history), "subjects": subjects, "backup": backup,
+            "auto_backup": auto}
 
 
 def export_excel(path, user=None):
@@ -749,7 +933,9 @@ def apply_proposals(proposals, selected, user=None):
                 add_history(c, full["item_id"], f"新建：{full['node']}", full["evidence"],
                             operator, full["source_group"])
                 created += 1
-    return {"created": created, "updated": updated, "skipped": skipped, "backup": backup}
+    auto = make_auto_backup("proposals") if (created or updated) else None
+    return {"created": created, "updated": updated, "skipped": skipped, "backup": backup,
+            "auto_backup": auto}
 
 
 def validate(user=None):
@@ -1446,6 +1632,25 @@ class Handler(BaseHTTPRequestHandler):
                                  mimetypes.guess_type(name)[0] or "application/octet-stream")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers(); self.wfile.write(body)
+            elif path == "/api/backups":
+                if not self.require_user(admin=True):
+                    return
+                self.send_json(backup_status())
+            elif path == "/api/backups/download":
+                if not self.require_user(admin=True):
+                    return
+                qs = parse_qs(urlparse(self.path).query)
+                safe = Path((qs.get("name") or [""])[0]).name
+                f = AUTO_BACKUP_DIR / safe
+                if _parse_backup_time(safe) is None or not f.exists():
+                    return self.send_json({"error": "备份文件不存在"}, 404)
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition",
+                                 f'attachment; filename="{safe}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
             elif path == "/api/export-excel":
                 user = self.require_user()
                 if not user:
@@ -1614,6 +1819,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(result)
                 if result.get("updated"):
                     restart_self()
+            elif path == "/api/backups/run":
+                if not self.require_user(admin=True):
+                    return
+                name = make_auto_backup("manual")
+                if not name:
+                    return self.send_json({"error": "尚未导入数据，无可备份内容"}, 400)
+                self.send_json({"ok": True, "file": name, **backup_status()})
+            elif path == "/api/backups/restore":
+                if not self.require_user(admin=True):
+                    return
+                data = self.read_json()
+                if not data.get("confirm"):
+                    return self.send_json({"error": "恢复需确认"}, 400)
+                self.send_json({"ok": True, **restore_auto_backup(data.get("name"))})
             elif path == "/api/import-excel":
                 if not self.require_user(admin=True):
                     return
@@ -1746,6 +1965,7 @@ def main():
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
     init_db()
+    start_backup_thread()
     def _startup_selfcheck():
         try:
             print_selfcheck(run_selfcheck(port=None, network=True))

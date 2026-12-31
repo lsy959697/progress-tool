@@ -658,6 +658,7 @@ async function openSettings(){
       +`<div class="setrow"><input type="text" id="nsName" placeholder="新主体名">
         <button class="primary" onclick="addSubjectUI()">新增主体</button></div>
         <p class="muted">改名同步更新已有事项和员工分配；有事项的主体不能删，先迁移或改名。标签、筛选、下拉、导出分表自动跟随。</p>`
+      +`<h3>自动备份</h3><div id="backupBox"><p class="muted">正在读取备份状态…</p></div>`
       +`<h3>工具更新</h3><div class="setrow"><input type="text" id="updUrl" style="flex:1;min-width:280px" placeholder="更新源 version.json 地址（https）">
         <button onclick="saveUpdateUrl()">保存更新源</button>
         <button class="primary" onclick="checkUpdateUI(true)">检查更新</button></div>
@@ -671,8 +672,35 @@ async function openSettings(){
       <input type="password" id="newPass" placeholder="新密码（至少4位）" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">
       <button onclick="changeMyPass()">修改密码</button></div>
       <p class="muted">边界：本地账号防误看误改，不是强安全；数据文件在本机，员工在自己电脑用同一工具时账号各自本地，汇总走导出合并。</p>`;
-  fillUpdateUrl();
+  fillUpdateUrl();fillBackups();
 }
+
+async function fillBackups(){
+  const box=$("backupBox");if(!box)return;
+  try{const b=await api("/api/backups");
+    const fmt=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
+    box.innerHTML=`<div class="setrow"><span>最近备份：<b>${esc(b.last_time||"无")}</b></span>
+      <span class="muted">共 ${b.count} 份 · ${fmt(b.total_bytes)} · 下次 ${esc(b.next_time||"—")}（每小时一份，保留最近48份+14天每天一份）</span>
+      <span style="flex:1"></span><button class="primary" onclick="runBackupNow()">立即备份</button></div>`
+      +(b.backups.length?b.backups.slice(0,20).map(x=>`<div class="setrow"><span>${esc(x.time)}</span>
+        <span class="muted">${esc(x.name)} · ${fmt(x.size)}</span><span style="flex:1"></span>
+        <button onclick="downloadBackup('${encq(x.name)}')">下载</button>
+        <button style="color:var(--redtext)" onclick="restoreBackupUI(decodeURIComponent('${encq(x.name)}'))">恢复</button></div>`).join("")
+        :`<p class="muted">尚无自动备份。导入数据后自动开启每小时备份。</p>`);
+  }catch(e){box.innerHTML=`<p class="err">读取备份状态失败：${esc(e.message)}</p>`}
+}
+async function runBackupNow(){
+  try{const r=await api("/api/backups/run",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    toast("已备份："+r.file);fillBackups()}
+  catch(e){showError("备份失败："+e.message)}}
+function downloadBackup(nameEnc){
+  location.href="/api/backups/download?name="+encodeURIComponent(decodeURIComponent(nameEnc));}
+async function restoreBackupUI(name){
+  if(!confirm(`恢复到备份 ${name}？\n当前数据会先自动备份一份，恢复后页面刷新，可能需要重新登录。`))return;
+  try{await api("/api/backups/restore",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name,confirm:true})});
+    alert("已恢复，页面将刷新");location.reload()}
+  catch(e){showError("恢复失败："+e.message)}}
 async function refreshSettings(){await load();await openSettings()}
 async function fillUpdateUrl(){try{const c=await api("/api/ai/config");const el=$("updUrl");if(el)el.value=c.update_url||""}catch(e){}}
 async function saveUpdateUrl(){
