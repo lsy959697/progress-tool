@@ -206,13 +206,23 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 .chartbox h3{margin:0 0 8px;font-size:14px}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px}
-@media(max-width:760px){.chartgrid{grid-template-columns:1fr}}.upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+@media(max-width:760px){.chartgrid{grid-template-columns:1fr}}
+.guidegrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:12px 0}
+.guidecard{border:1px solid var(--line);border-radius:20px;padding:16px 18px;background:color-mix(in srgb,var(--bg) 55%,transparent)}
+.guidecard h3{margin:0 0 8px;font-size:16px}
+.guidecard ol,.guidecard ul{margin:8px 0;padding-left:20px}
+.guidecard li{margin:5px 0}
+.guidecheck{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.guidecheck label{border:1px solid var(--line);border-radius:14px;padding:9px 12px;cursor:pointer;background:var(--card)}
+.guidecheck input{margin-right:7px}
+@media(max-width:760px){.guidegrid,.guidecheck{grid-template-columns:1fr}}
+.upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
 </style></head><body>
 <div class="toolbar">
   <h1>项目台账</h1>
   <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
   <button class="primary" onclick="openInbox()">数据引入</button>
-  <button onclick="openModal('proposalModal')">导入 Marvis 提案</button>
+  <button onclick="openGuide()">首次使用指南</button>
   <button id="importBtn" data-admin-only onclick="document.getElementById('excelFile').click()">导入 Excel 台账</button>
   <input type="file" id="excelFile" data-admin-only accept=".xlsx" hidden onchange="importExcel(this)">
   <a class="btn" href="/api/export-excel">导出 Excel</a>
@@ -257,17 +267,61 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 
 <aside class="drawer" id="drawer"></aside>
 
-<div class="modal" id="proposalModal"><div class="sheet">
-  <h2>导入 Marvis 提案</h2>
-  <p class="muted">粘贴提案 JSON（数组），或上传 .json 文件。先预览匹配，再勾选落账；落账前自动备份数据库。</p>
-  <textarea id="proposalText" placeholder='[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"…","等谁":"…","截图时间":"2026-12-31","置信状态":"待确认","依据原话":"…"}]'></textarea>
-  <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap">
-    <button onclick="document.getElementById('proposalFile').click()">上传 JSON 文件</button>
-    <input type="file" id="proposalFile" accept=".json,.txt" hidden onchange="loadProposalFile(this)">
-    <button class="primary" onclick="previewProposals()">预览匹配</button>
-    <button onclick="closeModal('proposalModal')">关闭</button>
+
+<div class="modal" id="guideModal"><div class="sheet wide">
+  <h2>首次使用指南</h2>
+  <p class="muted">第一次用，先把微信里积攒的大量工作变成规范台账。两条路选一条：截图多、懒得打字走 A；已经有清单、习惯填表走 B。存量清完后，日常有新进展截图丢进「数据引入」即可。</p>
+  <div class="step">进度清单（勾选会记住）</div>
+  <div class="guidecheck" id="guideCheck">
+    <label><input type="checkbox" data-guide="account" onchange="saveGuideCheck()">1. 建好账号并登录</label>
+    <label><input type="checkbox" data-guide="key" onchange="saveGuideCheck()">2. 填好识别 key</label>
+    <label><input type="checkbox" data-guide="subject" onchange="saveGuideCheck()">3. 确认主体名单</label>
+    <label><input type="checkbox" data-guide="firstbatch" onchange="saveGuideCheck()">4. 第一批截图识别</label>
+    <label><input type="checkbox" data-guide="landed" onchange="saveGuideCheck()">5. 核对预览并落账</label>
+    <label><input type="checkbox" data-guide="export" onchange="saveGuideCheck()">6. 导出检查一遍</label>
   </div>
-  <div id="proposalPreview"></div>
+  <div class="guidegrid">
+    <div class="guidecard">
+      <h3>路线 A · 截图批量识别（推荐）</h3>
+      <ol>
+        <li>按主体、按群逐个整理，不要几个群混在一起截。</li>
+        <li>每个事项截最新进展那一段，截图里要带项目编号和日期；太长的对话只截结论段。</li>
+        <li>点「去数据引入」，分批拖入截图，每批不超过 10 张。</li>
+        <li>勾选截图，点「AI 识别生成提案」。</li>
+        <li>逐条核对预览：事项ID、分类、当前节点、等谁对不对，不对的先不勾。</li>
+        <li>勾选无误的落账，然后重复下一批，直到存量清完。</li>
+      </ol>
+      <p><b>注意事项</b></p>
+      <ul>
+        <li>编号必须一致：回复文件编号不同，就是另一行，不要硬并。</li>
+        <li>劳务事项没有付款回单不算完成，不要标结束。</li>
+        <li>拿不准的标「待确认」，不要猜。</li>
+        <li>银行账号、税号、身份证号不要入表。</li>
+      </ul>
+      <button class="primary" onclick="guideToInbox()">去数据引入</button>
+    </div>
+    <div class="guidecard">
+      <h3>路线 B · 表格模板填写</h3>
+      <ol>
+        <li>点「下载 Excel 模板」，模板含表头、下拉字典、示例行和逐列填写说明。</li>
+        <li>一行一件事往里填；黄色示例行填完删除。</li>
+        <li>事项ID 只填编号；主体、分类、置信状态从下拉选；当前节点写最新进展；等谁填实际点名的人。</li>
+        <li>截图时间填最新消息日期；完结的在「强制结束」填「结束」，在办留空。</li>
+        <li>备注填微信原文摘录；敏感信息不写入。</li>
+        <li>保存后回到工具顶部，选这个文件导入；导入会替换当前台账，导入前自动备份，先确认模板已整理完整。</li>
+      </ol>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn primary" href="/api/template-excel">下载 Excel 模板</a>
+        <span data-admin-only><button onclick="guideImport()">导入 Excel 台账</button></span>
+      </div>
+    </div>
+  </div>
+  <p class="muted">清完存量后日常这样用：有新进展就截图进「数据引入」识别落账；打开工具先看停滞 3 天+ 和待确认，逐个跟进；每周导出一份留底。</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="primary" onclick="guideToInbox()">去数据引入</button>
+    <a class="btn" href="/api/template-excel">下载 Excel 模板</a>
+    <button onclick="closeModal('guideModal')">关闭</button>
+  </div>
 </div></div>
 
 <div class="modal" id="inboxModal"><div class="sheet">
@@ -825,7 +879,6 @@ async function deleteItem(id){if(!confirm("删除这条事项？删除前会自�
   catch(e){showError("删除失败："+e.message)}}
 function openModal(id){$(id).classList.add("open")}
 function closeModal(id){$(id).classList.remove("open")}
-async function loadProposalFile(input){const f=input.files[0];if(f)$("proposalText").value=await f.text()}
 function renderPreview(preview,boxId,applyFn){
     if(!preview.length){$(boxId).innerHTML='<p class="muted">没有识别出提案，请检查内容后重试。</p>';return}
     $(boxId).innerHTML=preview.map((p,i)=>`<label class="rowline">
@@ -845,15 +898,14 @@ async function previewInto(textId,boxId,applyFn){
     renderPreview(preview,boxId,applyFn);
   }catch(e){showError("提案解析/预览失败："+e.message)}
 }
-function previewProposals(){previewInto("proposalText","proposalPreview","applyProposals")}
 async function applyProposals(inboxNames,boxId){
-  const box=boxId||(inboxNames&&inboxNames.length?"inboxProposalPreview":"proposalPreview");
+  const box=boxId||"inboxProposalPreview";
   const selected=[...document.querySelectorAll(`.psel[data-box="${box}"]:checked`)].map(x=>+x.value);
   if(!selected.length)return alert("没有勾选任何提案");
   let r;try{r=await api("/api/proposals/apply",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({proposals,selected,inbox_names:inboxNames||[]})})}
   catch(e){return showError("落账失败："+e.message)}
-  closeModal("proposalModal");closeModal("inboxModal");await load();
+  closeModal("inboxModal");await load();
   toast(`已落账：新建 ${r.created}、更新 ${r.updated}${r.inbox_done&&r.inbox_done.length?`，${r.inbox_done.length} 张截图已归档`:""}${r.backup?"（已备份）":""}`);
 }
 
@@ -1146,6 +1198,21 @@ async function applyUpdateUI(){
     }
     showError("更新已写入但服务重启超时：请双击「启动台账.command」后刷新页面，数据未丢。");
   }catch(e){btn.disabled=false;btn.textContent="检查更新";showError("更新失败（已回滚，数据未动）："+e.message)}
+}
+
+/* ---- 首次使用指南 ---- */
+function openGuide(){openModal("guideModal");restoreGuideCheck()}
+function guideToInbox(){closeModal("guideModal");openInbox()}
+function guideImport(){closeModal("guideModal");document.getElementById("excelFile").click()}
+function saveGuideCheck(){
+  const state={};
+  document.querySelectorAll("#guideCheck input[data-guide]").forEach(cb=>state[cb.dataset.guide]=cb.checked);
+  try{localStorage.setItem("guideCheck",JSON.stringify(state))}catch(e){}
+}
+function restoreGuideCheck(){
+  let state={};
+  try{state=JSON.parse(localStorage.getItem("guideCheck")||"{}")}catch(e){}
+  document.querySelectorAll("#guideCheck input[data-guide]").forEach(cb=>cb.checked=!!state[cb.dataset.guide]);
 }
 /* ---- 数据引入 ---- */
 let INBOX={pending:[],done_count:0,ocr_available:false};

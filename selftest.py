@@ -551,6 +551,39 @@ def t_config_fixed_migration():
         server.CONFIG_PATH, server.LEGACY_CONFIG_PATH = old_cfg, old_legacy
 
 
+def t_first_use_guide():
+    import openpyxl
+    out = tmp / "template.xlsx"
+    r = server.template_excel(out)
+    assert "事项台账" in r["sheets"] and "填写说明" in r["sheets"] and "字典" in r["sheets"], r
+    wb = openpyxl.load_workbook(out)
+    ws = wb["事项台账"]
+    header = [c.value for c in ws[1]]
+    assert header == server.COLUMNS, header
+    assert ws.freeze_panes == "A2" and ws.auto_filter.ref
+    dvs = {(dv.type, str(dv.formula1)) for dv in ws.data_validations.dataValidation}
+    assert any("劳务支付" in f for _, f in dvs), dvs
+    assert any("待确认" in f for _, f in dvs), dvs
+    assert any("结束" in f for _, f in dvs), dvs
+    assert "示例行" in str(ws.cell(row=2, column=16).value)
+    assert str(ws.cell(row=4, column=9).value).startswith("=IF(H4"), ws.cell(row=4, column=9).value
+    guide = {row[0]: row[1] for row in wb["填写说明"].iter_rows(min_row=2, values_only=True) if row[0]}
+    for col in server.COLUMNS:
+        assert col in guide, f"填写说明缺 {col}"
+    assert "只填项目编号" in guide["事项ID"] and "付款回单" in guide["强制结束"]
+    assert "识别原文" in guide["备注"]
+    # 模板删示例行后可被导入逻辑读（表头兼容）
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    for must in ("首次使用指南", 'id="guideModal"', "路线 A", "路线 B", "每批不超过 10 张",
+                 "下载 Excel 模板", "/api/template-excel", "guideToInbox", "guideImport",
+                 'data-guide="account"', 'data-guide="export"', "saveGuideCheck",
+                 "付款回单不算完成", "银行账号、税号、身份证号不要入表",
+                 "手动兜底", "inboxProposalText", "copyTask"):
+        assert must in html, f"指南缺 {must}"
+    assert "导入 Marvis 提案" not in html and "proposalModal" not in html, "顶部重复入口未去掉"
+    return "模板表头/下拉/示例/说明/公式+指南双路线/清单/按钮+顶部无重复入口/数据引入兜底保留"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -568,6 +601,7 @@ def main():
     check("事项转移/离职交接", t_transfers_handover)
     check("员工统计/前台角色区分", t_employee_stats_role_ui)
     check("API key 固定位置/迁移不丢", t_config_fixed_migration)
+    check("首次使用指南/模板下载", t_first_use_guide)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

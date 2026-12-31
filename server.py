@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.5"
+VERSION = "1.8.6"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
@@ -39,7 +39,8 @@ HTTP_SERVER = None
 # 放到该仓库根目录覆盖同名文件即可；设置页可改 update_url。
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/lsy959697/progress-tool/main/version.json"
 RUNTIME_SKIP = {"ledger.db", "config.json", "inbox", "backups", "diagnostics.log",
-                "last-selfcheck.json", "__pycache__", "_import.xlsx", "项目台账-导出.xlsx"}
+                "last-selfcheck.json", "__pycache__", "_import.xlsx", "项目台账-导出.xlsx",
+                "项目台账-模板.xlsx"}
 RECENT_ERRORS = deque(maxlen=20)
 _DIAG_LOCK = threading.Lock()
 
@@ -1224,6 +1225,109 @@ def export_excel(path, user=None):
     return {"items": len(items), "sheets": wb.sheetnames}
 
 
+TEMPLATE_FIELD_GUIDE = [
+    ("事项ID", "只填项目编号（如 1001），逐行重复填、不合并单元格、不带分类后缀；无编号留空，置信状态标「待分类」，不要猜。"),
+    ("主体", "从下拉选所属主体；没有的先在设置里新增主体，再回来选。"),
+    ("事项", "一句话写清这件事，如「1001项目劳务明细审核」；同一编号下不同事项分行。"),
+    ("分类", "从下拉字典选，按实际动作判不按文件类型；劳务与会务分行；同笔到款+开票合并一行选「到款开票」。"),
+    ("当前节点", "写最新进展和卡在哪，如「材料已提交，对方回复收到，待审核」；节点以最新消息为准。"),
+    ("等谁", "填群消息里实际点名的人；球在自己这边填「我方」。"),
+    ("下一步", "可留空；写下一步要催/要做的事。"),
+    ("截图时间", "填最新消息的日期时间，格式 2026-12-31 09:30；已过天数会按它自动算。"),
+    ("已过天数", "不用填，公式自动算（今天－截图时间）。"),
+    ("强制结束", "在办留空；完结才填「结束」。劳务事项没有付款回单不算完结。"),
+    ("负责人", "填跟进这件事的人姓名。"),
+    ("来源群", "填微信群名，方便回头查原文。"),
+    ("置信状态", "新整理的一律「待确认」，核对无误改「已确认」；拿不准标「待分类」。"),
+    ("依据原话", "摘录群里关键原话（谁说的、说了什么），不要整段复制聊天记录。"),
+    ("最后更新", "填最后一次更新的日期时间，可与截图时间相同。"),
+    ("备注", "填微信截图识别原文摘录；银行账号、税号、身份证号不要写入。"),
+]
+
+
+def template_excel(path):
+    """生成空白规范模板：表头/字典下拉/示例行/填写说明，不含真实数据。"""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.worksheet.datavalidation import DataValidation
+    with db() as c:
+        subjects = get_subjects(c)
+    wb = openpyxl.Workbook()
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="4472C4")
+    example_fill = PatternFill("solid", fgColor="FFF2CC")
+    widths = [10, 10, 34, 12, 44, 16, 30, 17, 10, 10, 10, 26, 10, 50, 17, 44]
+    ws = wb.active; ws.title = "事项台账"
+    ws.append(COLUMNS)
+    for cell in ws[1]:
+        cell.font = header_font; cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    examples = [
+        ["1001", subjects[0] if subjects else "示例主体", "1001项目劳务明细审核", "劳务支付",
+         "材料已提交，对方回复收到，待审核支付，未见付款回单", "李老师", "催审核并索取支付回单",
+         "2026-12-31 09:30", None, "", "张三", "示例项目对接群", "待确认",
+         "李老师「收到，审核后支付」", "2026-12-31 09:30", "李老师「收到，审核后支付」（示例行，导入前删除）"],
+        ["1002", subjects[0] if subjects else "示例主体", "1002项目到款开票", "到款开票",
+         "已到款并开票，发票已发送对方", "我方", "",
+         "2026-12-30 16:00", None, "结束", "张三", "示例项目对接群", "已确认",
+         "我方「发票已开，请查收」", "2026-12-30 16:00", "我方「发票已开，请查收」（示例行，导入前删除）"],
+    ]
+    for r_i, row in enumerate(examples, start=2):
+        row[8] = f'=IF(H{r_i}="","",TODAY()-INT(H{r_i}))'
+        ws.append(row)
+        for cell in ws[r_i]:
+            cell.fill = example_fill
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+    for r_i in range(4, 204):  # 预填已过天数公式，填了截图时间自动算
+        ws.cell(row=r_i, column=9).value = f'=IF(H{r_i}="","",TODAY()-INT(H{r_i}))'
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = "A1:P203"
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    dvs = [(DataValidation(type="list", formula1='"' + ",".join(subjects) + '"',
+                           allow_blank=True), "B"),
+           (DataValidation(type="list", formula1='"' + ",".join(CATEGORIES) + '"',
+                           allow_blank=True), "D"),
+           (DataValidation(type="list", formula1='"结束"', allow_blank=True), "J"),
+           (DataValidation(type="list", formula1='"' + ",".join(CONFIDENCES) + '"',
+                           allow_blank=True), "M")]
+    for dv, col in dvs:
+        ws.add_data_validation(dv); dv.add(f"{col}2:{col}203")
+    gs = wb.create_sheet("填写说明")
+    gs.append(["列名", "怎么填"])
+    for cell in gs[1]:
+        cell.font = header_font; cell.fill = header_fill
+    gs.append(["先看这里", "黄色两行是示例，导入前删除。一行一件事；同一编号下劳务/会务/协议等不同事项分行。"
+               "整理完保存后，在工具顶部点「导入 Excel 台账」选这个文件（会替换当前台账，导入前自动备份）。"])
+    for name, guide in TEMPLATE_FIELD_GUIDE:
+        gs.append([name, guide])
+    gs.freeze_panes = "A2"
+    gs.column_dimensions["A"].width = 16
+    gs.column_dimensions["B"].width = 105
+    for row in gs.iter_rows(min_row=2):
+        row[1].alignment = Alignment(wrap_text=True, vertical="center")
+        gs.row_dimensions[row[0].row].height = 30
+    ds = wb.create_sheet("字典")
+    ds.append(["字段", "取值", "说明"])
+    for cell in ds[1]:
+        cell.font = header_font; cell.fill = header_fill
+    for cat in CATEGORIES: ds.append(["分类", cat, ""])
+    for conf in CONFIDENCES: ds.append(["置信状态", conf, ""])
+    for subj in subjects: ds.append(["主体", subj, ""])
+    ds.append(["强制结束", "结束", "留空＝在办；填「结束」＝完结"])
+    ds.freeze_panes = "A2"
+    for i, w in enumerate([12, 16, 70], start=1):
+        ds.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+    hs = wb.create_sheet("历史记录")
+    hs.append(HISTORY_COLS)
+    for cell in hs[1]:
+        cell.font = header_font; cell.fill = header_fill
+    hs.freeze_panes = "A2"
+    wb.save(path)
+    return {"sheets": wb.sheetnames, "subjects": subjects}
+
+
+
 # ---------- 提案导入 / 校验 ----------
 
 def match_item(c, rec):
@@ -2105,6 +2209,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Disposition",
                                  f'attachment; filename="{safe}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            elif path == "/api/template-excel":
+                if not self.require_user():
+                    return
+                tmp = BASE / "项目台账-模板.xlsx"
+                template_excel(tmp)
+                body = tmp.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition",
+                    "attachment; filename*=UTF-8''%E9%A1%B9%E7%9B%AE%E5%8F%B0%E8%B4%A6-%E6%A8%A1%E6%9D%BF.xlsx")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers(); self.wfile.write(body)
             elif path == "/api/export-excel":
