@@ -1,1 +1,1 @@
-{"version": "1.8.9", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "macOS/Windows 兼容收口：Windows 单包 start.bat（Python 探测/商店假 python 跳过/重复启动只开页面）、bat CRLF、更新换行修复与 Windows 自重启、数据固定用户目录自动迁移"}
+{"version": "1.8.10", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "Mac app 包修复「已损坏」：Mach-O 启动器+ad-hoc 签名，更新后自动重签名；交付包改名 progress-mac.zip"}

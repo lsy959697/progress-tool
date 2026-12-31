@@ -681,8 +681,14 @@ def t_data_migration_app():
     # app 打包结构
     import make_app
     app, zp = make_app.build(tmp / "dist")
-    assert (app / "Contents" / "MacOS" / "进度台").exists()
-    assert os.access(app / "Contents" / "MacOS" / "进度台", os.X_OK)
+    launcher_bin = app / "Contents" / "MacOS" / "ProgressLedger"
+    assert launcher_bin.exists() and os.access(launcher_bin, os.X_OK)
+    assert launcher_bin.read_bytes()[:4] == bytes.fromhex("cafebabe"), "启动器须为 universal Mach-O（可签名）"
+    assert (app / "Contents" / "Resources" / "launcher.sh").exists()
+    import plistlib as _pl
+    _plist = _pl.loads((app / "Contents" / "Info.plist").read_bytes())
+    assert _plist["CFBundleExecutable"] == "ProgressLedger"
+    assert _plist["CFBundleShortVersionString"] == server.VERSION
     assert (app / "Contents" / "Resources" / "app" / "server.py").exists()
     assert (app / "Contents" / "Resources" / "app" / "vendor").is_dir()
     assert (app / "Contents" / "Info.plist").exists()
@@ -692,9 +698,10 @@ def t_data_migration_app():
     import zipfile as _z
     with _z.ZipFile(zp) as zf:
         zn = zf.namelist()
-        assert any(n.endswith("进度台.app/Contents/MacOS/进度台") for n in zn), zn[:5]
+        assert any(n.endswith("进度台.app/Contents/MacOS/ProgressLedger") for n in zn), zn[:5]
         assert "使用说明.txt" in zn
-        info = [i for i in zf.infolist() if i.filename.endswith("MacOS/进度台")][0]
+        assert zp.name == "progress-mac.zip", zp.name
+        info = [i for i in zf.infolist() if i.filename.endswith("MacOS/ProgressLedger")][0]
         assert (info.external_attr >> 16) & 0o111 == 0o111, oct(info.external_attr >> 16)
     return "旧数据迁移/不覆盖新数据/app结构/启动器可执行/zip无数据key"
 

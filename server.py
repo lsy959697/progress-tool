@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.9"
+VERSION = "1.8.10"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -2060,6 +2060,27 @@ def normalize_script_newlines(rel, content):
     return content
 
 
+def resign_app_bundle():
+    """Mac app 包内更新覆盖程序文件会破坏 ad-hoc 签名封印，更新/回滚后用系统
+    codesign 重新 ad-hoc 签名，否则下次双击可能报「已损坏」。非 app 形态跳过。"""
+    if sys.platform != "darwin":
+        return
+    parts = BASE.parts
+    if len(parts) >= 3 and parts[-3].endswith(".app") and parts[-2:] == ("Contents", "Resources"):
+        app = Path(*parts[:-2]) if parts[0] != "/" else Path("/", *parts[1:-2])
+    elif BASE.name == "app" and BASE.parent.name == "Resources" \
+            and BASE.parent.parent.name == "Contents" \
+            and BASE.parent.parent.parent.name.endswith(".app"):
+        app = BASE.parent.parent.parent
+    else:
+        return
+    try:
+        subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-",
+                        str(app)], timeout=60, capture_output=True)
+    except Exception:
+        pass
+
+
 def apply_update():
     info = check_update()
     if not info["has_update"]:
@@ -2081,8 +2102,10 @@ def apply_update():
         compile((BASE / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
         # zip 覆盖会丢 .command/.sh 执行位，自重启前恢复，确保下次双击能启动
         fix_script_permissions()
+        resign_app_bundle()
     except Exception as e:
         _restore_program_files(backup_dir)
+        resign_app_bundle()
         raise ValueError(f"更新写入失败，已回滚到 v{VERSION}（数据未动）：{e}")
     return {"ok": True, "updated": True, "from": VERSION, "to": new_ver,
             "backup": str(backup_dir), "notes": info["notes"]}

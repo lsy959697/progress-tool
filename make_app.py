@@ -5,19 +5,23 @@ app 内部：Contents/MacOS/进度台（启动器）+ Contents/Resources/app/（
 数据不在 app 内，固定存 ~/.progress-ledger/，app 可随便移动/覆盖。
 不含任何真实数据/key。
 """
-import plistlib, shutil, struct, sys, zipfile, zlib
+import base64, json, os, plistlib, shutil, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from launcher_b64 import LAUNCHER_B64  # universal Mach-O 启动器，可 ad-hoc 签名
 
 BASE = Path(__file__).resolve().parent
 APP_NAME = "进度台.app"
 PROGRAM_FILES = ["server.py", "index.html", "selftest.py", "version.json",
                  "README.md", "Marvis提案提示词.md", "提案示例.json",
                  "start.sh", "start.bat", "update.sh", "update.bat",
-                 "启动台账.command", "更新并重启.command", "make_app.py", "make_windows.py"]
+                 "启动台账.command", "更新并重启.command", "make_app.py", "make_windows.py",
+                 "launcher.c", "launcher_b64.py"]
 
 LAUNCHER = """#!/bin/bash
-# 进度台启动器：已在运行就直接开页面，不重复起服务
-RES="$(cd "$(dirname "$0")/../Resources/app" && pwd)"
+# 进度台启动脚本（由 Mach-O 启动器 exec）：已在运行就直接开页面，不重复起服务
+RES="$(cd "$(dirname "$0")/app" && pwd)"
 if curl -s -m 2 "http://127.0.0.1:8765/api/version" >/dev/null 2>&1; then
   open "http://127.0.0.1:8765/"
   exit 0
@@ -40,6 +44,8 @@ GUIDE = """进度台 使用说明
 1. 解压后把「进度台.app」拖到「应用程序」或桌面。
 2. 第一次打开：右键点 app → 打开（未做 Apple 公证，系统会拦一次，右键打开后以后双击即可）。
 3. 双击启动，浏览器自动打开台账页面；重复双击只开页面，不会重复起服务。
+   若提示「已损坏或不完整」：打开「终端」，输入 xattr -dr com.apple.quarantine 后加空格，
+   把「进度台.app」拖进终端窗口，回车，再双击打开（下载隔离属性导致，一次即可）。
 4. 桌面快捷方式：app 本身放桌面就是快捷方式；或在「应用程序」里选中它按 ⌥⌘ 拖到桌面建替身，也可拖到 Dock 固定。
 
 【数据在哪】
@@ -88,6 +94,25 @@ def _icns():
     return b"icns" + struct.pack(">I", len(body) + 8) + body
 
 
+def sign_app(app):
+    """ad-hoc 签名：未签名 app 带隔离属性时新 macOS 直接报「已损坏」。
+    Mac 上用系统 codesign；Linux 云端用 rcodesign（环境变量 RCODESIGN 或 PATH）。都没有则警告。"""
+    codesign = shutil.which("codesign")
+    rcodesign = os.environ.get("RCODESIGN") or shutil.which("rcodesign")
+    if sys.platform == "darwin" and codesign:
+        subprocess.run([codesign, "--force", "--deep", "--sign", "-", str(app)],
+                       check=True)
+        subprocess.run([codesign, "--verify", "--deep", "--strict", str(app)],
+                       check=True)
+        print("已 ad-hoc 签名（codesign）并验证通过")
+    elif rcodesign:
+        subprocess.run([rcodesign, "sign", str(app)], check=True)
+        print("已 ad-hoc 签名（rcodesign）")
+    else:
+        print("警告：无 codesign/rcodesign，app 未签名，下载后可能报「已损坏」，"
+              "需按使用说明 xattr 去隔离")
+
+
 def build(out_dir):
     out_dir = Path(out_dir)
     app = out_dir / APP_NAME
@@ -97,9 +122,12 @@ def build(out_dir):
     res_app = app / "Contents" / "Resources" / "app"
     macos.mkdir(parents=True)
     res_app.mkdir(parents=True)
-    launcher = macos / "进度台"
-    launcher.write_text(LAUNCHER, encoding="utf-8")
+    launcher = macos / "ProgressLedger"
+    launcher.write_bytes(base64.b64decode(LAUNCHER_B64))
     launcher.chmod(0o755)
+    script = app / "Contents" / "Resources" / "launcher.sh"
+    script.write_text(LAUNCHER, encoding="utf-8")
+    script.chmod(0o755)
     for name in PROGRAM_FILES:
         src = BASE / name
         if src.exists():
@@ -110,13 +138,14 @@ def build(out_dir):
         if f.suffix.lower() in (".command", ".sh", ".bat"):
             f.chmod(0o755)
     (app / "Contents" / "Resources" / "AppIcon.icns").write_bytes(_icns())
+    ver = json.loads((BASE / "version.json").read_text(encoding="utf-8"))["version"]
     plist = {
         "CFBundleName": "进度台",
         "CFBundleDisplayName": "进度台",
         "CFBundleIdentifier": "com.jd.progress-ledger",
-        "CFBundleVersion": "1.8.8",
-        "CFBundleShortVersionString": "1.8.8",
-        "CFBundleExecutable": "进度台",
+        "CFBundleVersion": ver,
+        "CFBundleShortVersionString": ver,
+        "CFBundleExecutable": "ProgressLedger",
         "CFBundleIconFile": "AppIcon",
         "CFBundlePackageType": "APPL",
         "LSMinimumSystemVersion": "11.0",
@@ -126,7 +155,8 @@ def build(out_dir):
         plistlib.dump(plist, f)
     guide = out_dir / "使用说明.txt"
     guide.write_text(GUIDE, encoding="utf-8")
-    zip_path = out_dir / "进度台.app.zip"
+    sign_app(app)
+    zip_path = out_dir / "progress-mac.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(app.rglob("*")):
             if f.is_file():
