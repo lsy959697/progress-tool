@@ -1,1 +1,1 @@
-{"version": "1.8.2", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "表格列调整：分类与事项换位、去掉下一步列、备注移到最后一列且为截图识别原文"}
+{"version": "1.8.3", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "统计区重设计+右上角实时日历（翻月/点日期筛选）+事项转移审批/离职交接"}

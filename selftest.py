@@ -341,6 +341,90 @@ def t_columns_and_note():
     return "列序分类在事项前/无下一步/备注末列/AI原文进备注追加不覆盖/导出16列"
 
 
+def t_stats_calendar():
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    for must in ('id="statsPanel"', 'id="calPanel"', "renderStats", "renderCalendar",
+                 "calMove(-1)", "calMove(1)", "回到本月", "完成率", "停滞分档",
+                 "本月新增", "本月完成", "selectedDate", "calPick"):
+        assert must in html, f"统计/日历缺 {must}"
+    assert 'id="summary"' not in html, "旧汇总卡未移除"
+    # 日历翻月跨年逻辑（与前端同算法校验）
+    def move(y, m, n):
+        total = y * 12 + m + n
+        return total // 12, total % 12
+    assert move(2026, 11, 1) == (2027, 0) and move(2026, 0, -1) == (2025, 11)
+    return "统计面板/日历/翻月跨年/点日期筛选标记齐全，旧汇总卡已移除"
+
+
+def t_transfers_handover():
+    admin = {"id": 1, "name": "管理员甲", "role": "admin", "subjects": []}
+    emp = {"id": 2, "name": "员工乙", "role": "employee", "subjects": []}
+    with server.db() as c:
+        if not c.execute("SELECT id FROM users WHERE name='员工丙'").fetchone():
+            server.create_user(c, "员工丙", "emp3-pass", "employee", [])
+        def add_item(iid, owner, ended=""):
+            cur = c.execute(
+                "INSERT INTO items(sort_order,item_id,subject,title,category,node,"
+                "owner,confidence,force_end) VALUES(999,?,?,?,?,?,?,?,?)",
+                (iid, "中卫", f"转移示例{iid}", "临时工作", "进行中", owner,
+                 "已确认", ended))
+            return cur.lastrowid
+        a = add_item("9101", "员工乙"); b = add_item("9102", "员工乙")
+        d = add_item("9103", "员工乙", "结束"); e = add_item("9104", "管理员甲")
+    # 员工只能转自己的
+    try:
+        server.create_transfers(emp, [e], "员工丙", "越权")
+        raise AssertionError("员工转移他人事项未被拦")
+    except PermissionError:
+        pass
+    # 申请→待审批期间归属不变→审批通过变更+历史+通知
+    r = server.create_transfers(emp, [a], "员工丙", "工作交接")
+    assert r["status"] == "pending" and len(r["created"]) == 1, r
+    with server.db() as c:
+        assert c.execute("SELECT owner FROM items WHERE id=?", (a,)).fetchone()[0] == "员工乙"
+    server.decide_transfer(admin, r["created"][0], True, "同意")
+    with server.db() as c:
+        assert c.execute("SELECT owner FROM items WHERE id=?", (a,)).fetchone()[0] == "员工丙"
+        hist = [x["node_change"] + x["evidence"] for x in c.execute(
+            "SELECT * FROM history WHERE item_id='9101'")]
+        assert any("事项转移：员工乙 → 员工丙" in h and "审批人 管理员甲" in h
+                   for h in hist), hist
+    assert server.list_notifications(
+        {"name": "员工丙"})["unread"] >= 1
+    # 驳回 + 撤回
+    r2 = server.create_transfers(emp, [b], "员工丙", "再转")
+    server.decide_transfer(admin, r2["created"][0], False, "先自己跟")
+    with server.db() as c:
+        assert c.execute("SELECT owner FROM items WHERE id=?", (b,)).fetchone()[0] == "员工乙"
+    r3 = server.create_transfers(emp, [b], "管理员甲", "批量撤回测试")
+    server.withdraw_transfer(emp, r3["created"][0])
+    # 批量申请 + 管理员直接转移
+    r4 = server.create_transfers(emp, [b, d], "员工丙", "批量")
+    assert len(r4["created"]) == 2, r4
+    for tid in r4["created"]:
+        server.decide_transfer(admin, tid, True, "")
+    r5 = server.create_transfers(admin, [e], "员工丙", "管理员直转")
+    assert r5["direct"] and r5["status"] == "approved", r5
+    # 离职交接：员工丙在办转回管理员，已完成不转（active 范围），账号停用，清单生成
+    h = server.handover(admin, "员工丙", "管理员甲", "active")
+    assert h["count"] >= 3 and h["deactivated"], h
+    assert all(not it["ended"] for it in h["items"]), h["items"]
+    with server.db() as c:
+        u = c.execute("SELECT active FROM users WHERE name='员工丙'").fetchone()
+        assert u["active"] == 0
+        assert c.execute("SELECT owner FROM items WHERE id=?", (d,)).fetchone()[0] == "员工丙"
+        hist = [x["node_change"] for x in c.execute(
+            "SELECT * FROM history WHERE item_id='9102'")]
+        assert any("事项转移" in x for x in hist), hist
+    got = server.get_handover(admin, h["id"])
+    assert got["count"] == h["count"] and len(got["items"]) == h["count"]
+    # 权限隔离：员工看不到与自己无关的转移记录
+    emp_rows = server.list_transfers(emp)
+    assert emp_rows and all("员工乙" in (t["applicant"], t["from_owner"], t["to_owner"])
+                            for t in emp_rows)
+    return "申请审批通过/驳回/撤回/批量/管理员直转/离职交接停用+清单/历史留痕/权限隔离"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -354,6 +438,8 @@ def main():
     check("HTTP 账号权限/主体/保存全字段", t_http_save_all_fields)
     check("每小时自动备份/轮转/恢复", t_auto_backup)
     check("列序/无下一步/备注原文", t_columns_and_note)
+    check("统计区/实时日历", t_stats_calendar)
+    check("事项转移/离职交接", t_transfers_handover)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

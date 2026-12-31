@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
@@ -295,6 +295,21 @@ def init_db():
             created TEXT DEFAULT '')""")
         c.execute("""CREATE TABLE IF NOT EXISTS sessions(
             token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires TEXT NOT NULL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS transfers(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, item_db_id INTEGER NOT NULL,
+            item_id TEXT DEFAULT '', title TEXT DEFAULT '',
+            from_owner TEXT DEFAULT '', to_owner TEXT DEFAULT '',
+            applicant TEXT DEFAULT '', reason TEXT DEFAULT '',
+            status TEXT DEFAULT 'pending', approver TEXT DEFAULT '',
+            opinion TEXT DEFAULT '', created TEXT DEFAULT '', decided TEXT DEFAULT '')""")
+        c.execute("""CREATE TABLE IF NOT EXISTS notifications(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_name TEXT NOT NULL,
+            text TEXT DEFAULT '', created TEXT DEFAULT '', is_read INTEGER DEFAULT 0)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS handovers(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT DEFAULT '',
+            to_user TEXT DEFAULT '', scope TEXT DEFAULT 'active',
+            item_count INTEGER DEFAULT 0, items_json TEXT DEFAULT '[]',
+            operator TEXT DEFAULT '', created TEXT DEFAULT '')""")
 
 
 def get_subjects(c):
@@ -692,6 +707,221 @@ def normalize_input(data):
     if "force_end" in out:
         out["force_end"] = "结束" if out["force_end"] == "结束" else ""
     return out
+
+
+
+# ---------- 事项转移 / 离职交接 / 通知 ----------
+
+def _now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def notify(c, user_name, text):
+    if user_name:
+        c.execute("INSERT INTO notifications(user_name,text,created) VALUES(?,?,?)",
+                  (user_name, text, _now()))
+
+
+def _active_user(c, name):
+    return c.execute("SELECT * FROM users WHERE name=? AND active=1",
+                     (str(name or "").strip(),)).fetchone()
+
+
+def _do_transfer(c, item, to_owner, applicant, approver, reason, opinion=""):
+    """真正变更负责人 + 历史留痕。item 为 items 行 dict。"""
+    old = item.get("owner") or ""
+    c.execute("UPDATE items SET owner=?, last_update=? WHERE id=?",
+              (to_owner, _now(), item["id"]))
+    add_history(c, item.get("item_id", ""),
+                f"事项转移：{old or '（无）'} → {to_owner}",
+                f"申请人 {applicant}；审批人 {approver}；理由：{reason or '—'}"
+                + (f"；审批意见：{opinion}" if opinion else ""),
+                approver, item.get("source_group", ""))
+
+
+def create_transfers(user, item_db_ids, to_owner, reason):
+    """员工发起转移申请（待审批）；管理员直接转移即时生效。"""
+    to_owner = str(to_owner or "").strip()
+    reason = str(reason or "").strip()
+    ids = []
+    for x in item_db_ids or []:
+        try:
+            ids.append(int(x))
+        except (TypeError, ValueError):
+            pass
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise ValueError("请先勾选要转移的事项")
+    if not to_owner:
+        raise ValueError("请选择接收员工")
+    direct = is_admin(user)
+    created, skipped = [], []
+    with db() as c:
+        if not _active_user(c, to_owner):
+            raise ValueError(f"接收员工「{to_owner}」不存在或已停用")
+        for iid in ids:
+            row = c.execute("SELECT * FROM items WHERE id=?", (iid,)).fetchone()
+            if not row:
+                skipped.append({"id": iid, "why": "事项不存在"}); continue
+            item = dict(row)
+            if not direct and item.get("owner") != user["name"]:
+                raise PermissionError("员工只能申请转移自己名下的事项")
+            if item.get("owner") == to_owner:
+                skipped.append({"id": iid, "why": "负责人已是接收人"}); continue
+            if c.execute("SELECT id FROM transfers WHERE item_db_id=? AND status='pending'",
+                         (iid,)).fetchone():
+                skipped.append({"id": iid, "why": "已有待审批转移申请"}); continue
+            cur = c.execute(
+                "INSERT INTO transfers(item_db_id,item_id,title,from_owner,to_owner,"
+                "applicant,reason,status,approver,created,decided) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (iid, item.get("item_id", ""), item.get("title", ""),
+                 item.get("owner", ""), to_owner, user["name"], reason,
+                 "approved" if direct else "pending",
+                 user["name"] if direct else "", _now(), _now() if direct else ""))
+            created.append(cur.lastrowid)
+            if direct:
+                _do_transfer(c, item, to_owner, user["name"], user["name"], reason)
+                notify(c, to_owner,
+                       f"管理员已把事项「{item.get('item_id','')} {item.get('title','')}」转移给你")
+                if item.get("owner") and item["owner"] != user["name"]:
+                    notify(c, item["owner"],
+                           f"管理员已把你的事项「{item.get('item_id','')} {item.get('title','')}」转移给 {to_owner}")
+            else:
+                for adm in c.execute("SELECT name FROM users WHERE role='admin' AND active=1"):
+                    notify(c, adm["name"],
+                           f"{user['name']} 申请把事项「{item.get('item_id','')} {item.get('title','')}」转移给 {to_owner}，待审批")
+    return {"created": created, "skipped": skipped, "direct": direct,
+            "status": "approved" if direct else "pending"}
+
+
+def decide_transfer(admin, transfer_id, approve, opinion=""):
+    opinion = str(opinion or "").strip()
+    with db() as c:
+        t = c.execute("SELECT * FROM transfers WHERE id=?", (int(transfer_id),)).fetchone()
+        if not t:
+            raise ValueError("转移申请不存在")
+        t = dict(t)
+        if t["status"] != "pending":
+            raise ValueError("该申请已处理，不能重复审批")
+        if approve:
+            row = c.execute("SELECT * FROM items WHERE id=?", (t["item_db_id"],)).fetchone()
+            if not row:
+                raise ValueError("事项已不存在，无法转移")
+            item = dict(row)
+            if (item.get("owner") or "") != (t["from_owner"] or ""):
+                raise ValueError("事项负责人已变更，请驳回后重新申请")
+            if not _active_user(c, t["to_owner"]):
+                raise ValueError("接收员工已停用，无法转移")
+            _do_transfer(c, item, t["to_owner"], t["applicant"], admin["name"],
+                         t["reason"], opinion)
+            c.execute("UPDATE transfers SET status='approved',approver=?,opinion=?,decided=? WHERE id=?",
+                      (admin["name"], opinion, _now(), t["id"]))
+            notify(c, t["to_owner"],
+                   f"事项「{t['item_id']} {t['title']}」已转移给你（{t['from_owner']} → {t['to_owner']}）")
+            notify(c, t["applicant"],
+                   f"你申请转移的事项「{t['item_id']} {t['title']}」已审批通过")
+        else:
+            c.execute("UPDATE transfers SET status='rejected',approver=?,opinion=?,decided=? WHERE id=?",
+                      (admin["name"], opinion, _now(), t["id"]))
+            notify(c, t["applicant"],
+                   f"你申请转移的事项「{t['item_id']} {t['title']}」被驳回"
+                   + (f"：{opinion}" if opinion else ""))
+    return {"ok": True, "status": "approved" if approve else "rejected"}
+
+
+def withdraw_transfer(user, transfer_id):
+    with db() as c:
+        t = c.execute("SELECT * FROM transfers WHERE id=?", (int(transfer_id),)).fetchone()
+        if not t:
+            raise ValueError("转移申请不存在")
+        if t["status"] != "pending":
+            raise ValueError("该申请已处理，不能撤回")
+        if not is_admin(user) and t["applicant"] != user["name"]:
+            raise PermissionError("只能撤回自己发起的申请")
+        c.execute("UPDATE transfers SET status='withdrawn',decided=? WHERE id=?",
+                  (_now(), t["id"]))
+    return {"ok": True, "status": "withdrawn"}
+
+
+def list_transfers(user):
+    with db() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM transfers ORDER BY id DESC LIMIT 200")]
+    if not is_admin(user):
+        rows = [t for t in rows if user["name"] in
+                (t["applicant"], t["from_owner"], t["to_owner"])]
+    return rows
+
+
+def list_notifications(user):
+    with db() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM notifications WHERE user_name=? ORDER BY id DESC LIMIT 50",
+            (user["name"],))]
+    return {"notifications": rows,
+            "unread": sum(1 for r in rows if not r["is_read"])}
+
+
+def handover(admin, from_name, to_name, scope="active"):
+    """离职交接：批量转走事项、逐条记历史、原账号停用、生成清单。"""
+    from_name, to_name = str(from_name or "").strip(), str(to_name or "").strip()
+    scope = "all" if scope == "all" else "active"
+    if not from_name or not to_name:
+        raise ValueError("请选择离职员工和接收员工")
+    if from_name == to_name:
+        raise ValueError("接收员工不能是离职员工本人")
+    if from_name == admin["name"]:
+        raise ValueError("不能对自己做离职交接")
+    backup_db("before-handover")
+    with db() as c:
+        src = c.execute("SELECT * FROM users WHERE name=?", (from_name,)).fetchone()
+        if not src:
+            raise ValueError(f"员工「{from_name}」不存在")
+        if not _active_user(c, to_name):
+            raise ValueError(f"接收员工「{to_name}」不存在或已停用")
+        if src["role"] == "admin":
+            n = c.execute("SELECT COUNT(*) n FROM users WHERE role='admin' AND active=1"
+                          ).fetchone()["n"]
+            if src["active"] and n <= 1:
+                raise ValueError("不能交接停用最后一个管理员")
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM items WHERE owner=? ORDER BY sort_order,id", (from_name,))]
+        if scope == "active":
+            rows = [r for r in rows if (r.get("force_end") or "") != "结束"]
+        items_list = []
+        for item in rows:
+            _do_transfer(c, item, to_name, admin["name"], admin["name"],
+                         f"离职交接（{from_name} → {to_name}）")
+            items_list.append({"item_id": item.get("item_id", ""), "title": item.get("title", ""),
+                         "subject": item.get("subject", ""), "category": item.get("category", ""),
+                         "node": item.get("node", ""),
+                         "ended": (item.get("force_end") or "") == "结束"})
+        cur = c.execute(
+            "INSERT INTO handovers(from_user,to_user,scope,item_count,items_json,operator,created)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (from_name, to_name, scope, len(items_list),
+             json.dumps(items_list, ensure_ascii=False), admin["name"], _now()))
+        hid = cur.lastrowid
+        c.execute("UPDATE users SET active=0 WHERE id=?", (src["id"],))
+        c.execute("DELETE FROM sessions WHERE user_id=?", (src["id"],))
+        # 该员工待审批的转移申请一并作废，避免悬空
+        c.execute("UPDATE transfers SET status='withdrawn',decided=? "
+                  "WHERE status='pending' AND (applicant=? OR from_owner=?)",
+                  (_now(), from_name, from_name))
+        notify(c, to_name, f"离职交接：{from_name} 的 {len(items_list)} 条事项已转给你")
+    return {"id": hid, "from_user": from_name, "to_user": to_name, "scope": scope,
+            "count": len(items_list), "items": items_list, "deactivated": True}
+
+
+def get_handover(admin, hid):
+    with db() as c:
+        r = c.execute("SELECT * FROM handovers WHERE id=?", (int(hid),)).fetchone()
+    if not r:
+        raise ValueError("交接清单不存在")
+    d = dict(r)
+    d["items"] = json.loads(d.pop("items_json") or "[]")
+    d["count"] = d.get("item_count", len(d["items"]))
+    return d
 
 
 # ---------- Excel 导入 / 导出 ----------
@@ -1574,8 +1804,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_admin(user):
                     keep = {i["subject"] for i in items} | set(user.get("subjects") or [])
                     subjects = [x for x in subjects if x in keep]
+                with db() as c:
+                    people = [r["name"] for r in c.execute(
+                        "SELECT name FROM users WHERE active=1 ORDER BY id")]
                 self.send_json({"version": VERSION, "items": items, "subjects": subjects,
-                                "user": user,
+                                "user": user, "people": people,
                                 "categories": CATEGORIES, "confidences": CONFIDENCES,
                                 "summary": {
                                     "active": sum(1 for i in items if not i["ended"]),
@@ -1584,6 +1817,35 @@ class Handler(BaseHTTPRequestHandler):
                                                    and i["confidence"] in ("待确认", "待分类")),
                                     "stale": sum(1 for i in items if not i["ended"]
                                                  and i["days"] is not None and i["days"] >= 3)}})
+            elif path == "/api/transfers":
+                user = self.require_user()
+                if not user:
+                    return
+                self.send_json({"transfers": list_transfers(user),
+                                "pending": sum(1 for t in list_transfers(user)
+                                               if t["status"] == "pending")})
+            elif path == "/api/notifications":
+                user = self.require_user()
+                if not user:
+                    return
+                self.send_json(list_notifications(user))
+            elif path == "/api/handover/export":
+                user = self.require_user(admin=True)
+                if not user:
+                    return
+                qs = parse_qs(urlparse(self.path).query)
+                h = get_handover(user, (qs.get("id") or ["0"])[0])
+                lines = ["事项ID,主体,分类,事项,当前节点,状态,原负责人,新负责人"]
+                for it in h["items"]:
+                    row = [it["item_id"], it["subject"], it["category"], it["title"],
+                           it["node"], "已完成" if it["ended"] else "在办",
+                           h["from_user"], h["to_user"]]
+                    lines.append(",".join('"' + str(x).replace('"', '""') + '"'
+                                          for x in row))
+                body = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+                self._send(body, 200, "text/csv; charset=utf-8",
+                           {"Content-Disposition":
+                            "attachment; filename*=UTF-8''%E4%BA%A4%E6%8E%A5%E6%B8%85%E5%8D%95.csv"})
             elif path == "/api/history":
                 user = self.require_user()
                 if not user:
@@ -1758,6 +2020,51 @@ class Handler(BaseHTTPRequestHandler):
                                 rec.get("evidence", ""), user["name"], rec.get("source_group", ""))
                     new_id = cur.lastrowid
                 self.send_json({"id": new_id})
+            elif path == "/api/transfers":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.read_json()
+                try:
+                    self.send_json(create_transfers(
+                        user, data.get("item_ids") or data.get("ids") or [],
+                        data.get("to_owner"), data.get("reason")))
+                except PermissionError as e:
+                    self.send_json({"error": str(e)}, 403)
+            elif path == "/api/transfers/decide":
+                user = self.require_user(admin=True)
+                if not user:
+                    return
+                data = self.read_json()
+                self.send_json(decide_transfer(
+                    user, data.get("id"), bool(data.get("approve")),
+                    data.get("opinion")))
+            elif path == "/api/transfers/withdraw":
+                user = self.require_user()
+                if not user:
+                    return
+                try:
+                    self.send_json(withdraw_transfer(
+                        user, self.read_json().get("id")))
+                except PermissionError as e:
+                    self.send_json({"error": str(e)}, 403)
+            elif path == "/api/notifications/read":
+                user = self.require_user()
+                if not user:
+                    return
+                with db() as c:
+                    c.execute("UPDATE notifications SET is_read=1 WHERE user_name=?",
+                              (user["name"],))
+                self.send_json({"ok": True})
+            elif path == "/api/handover":
+                user = self.require_user(admin=True)
+                if not user:
+                    return
+                data = self.read_json()
+                if not data.get("confirm"):
+                    return self.send_json({"error": "离职交接需确认"}, 400)
+                self.send_json(handover(user, data.get("from_user"),
+                                        data.get("to_user"), data.get("scope")))
             elif path == "/api/proposals/preview":
                 if not self.require_user():
                     return

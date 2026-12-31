@@ -26,11 +26,44 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{color:#fff;opacity:.9}
 main{max-width:1480px;margin:0 auto;padding:4px 16px 60px}
-.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
-.stat{background:var(--card);border-radius:20px;padding:16px 18px;border:1px solid var(--line)}
-.stat b{font-size:30px;display:block;line-height:1.1}
-.stat span{color:var(--muted);font-size:13px}
-.stat.warn b{color:#b54708}.stat.bad b{color:var(--redtext)}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px;margin:14px 0;align-items:stretch}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:16px 18px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.kpi{border:1px solid var(--line);border-radius:18px;padding:11px 13px;background:color-mix(in srgb,var(--bg) 55%,transparent);min-width:0}
+.kpi b{font-size:27px;display:block;line-height:1.1}
+.kpi span{color:var(--muted);font-size:12.5px;white-space:nowrap}
+.kpi.warn b{color:#b54708}.kpi.bad b{color:var(--redtext)}.kpi.good b{color:var(--green)}
+.kpi .bar{height:5px;border-radius:99px;background:var(--line);margin-top:7px;overflow:hidden}
+.kpi .bar i{display:block;height:100%;background:var(--green);border-radius:99px}
+.distgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-top:14px}
+.dist h4{margin:0 0 8px;font-size:13px;color:var(--muted);font-weight:600}
+.drow{display:grid;grid-template-columns:minmax(52px,auto) 1fr 30px;gap:8px;align-items:center;
+font-size:13px;padding:2.5px 4px;border-radius:8px;cursor:pointer}
+.drow:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.drow .track{height:7px;background:var(--line);border-radius:99px;overflow:hidden}
+.drow .track i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.drow .n{text-align:right;font-weight:600}
+.drow .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.monthline{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.monthline .pill{font-size:13px;padding:4px 13px}
+.calhead{display:flex;align-items:center;gap:6px}
+.calhead .ym{font-size:17px;font-weight:700;margin-right:auto}
+.calhead button{padding:4px 12px;font-size:15px}
+.calclock{color:var(--muted);font-size:13px;margin:3px 0 10px;font-variant-numeric:tabular-nums}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.calgrid .wd{color:var(--muted);font-size:12px;padding:3px 0}
+.calday{position:relative;border:1px solid transparent;background:transparent;border-radius:12px;
+padding:6px 0 9px;font-size:14px;line-height:1.15;color:var(--text)}
+.calday:hover{border-color:var(--accent);color:var(--accent)}
+.calday.dim{color:var(--muted);opacity:.45}
+.calday.today{border-color:var(--accent);font-weight:700;color:var(--accent)}
+.calday.sel{background:var(--accent);color:#fff}
+.calday .dot{position:absolute;left:50%;transform:translateX(-50%);bottom:3px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.calday.sel .dot{background:#fff}
+.calday .cnt{position:absolute;top:1px;right:4px;font-size:9.5px;color:var(--muted)}
+.calday.sel .cnt{color:#fff}
+.calfoot{margin-top:9px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.calfoot button{padding:4px 12px;font-size:13px}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .tabs button.on{background:var(--text);color:var(--bg);border-color:var(--text)}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
@@ -38,7 +71,7 @@ input,select,textarea{border:1px solid var(--line);border-radius:999px;padding:8
 background:var(--card);color:var(--text)}
 textarea{border-radius:16px;width:100%;min-height:160px;font-family:ui-monospace,Menlo,monospace}
 .tablewrap{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:auto}
-table{border-collapse:collapse;width:100%;min-width:1900px;table-layout:fixed}
+table{border-collapse:collapse;width:100%;min-width:1938px;table-layout:fixed}
 th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px;line-height:1.4;overflow:hidden}
 th{position:sticky;top:0;background:var(--card);color:var(--muted);font-weight:600;white-space:nowrap;z-index:2}
 tbody tr{cursor:pointer}tbody tr:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
@@ -136,18 +169,27 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 .setrow input[type=text]{border-radius:10px;padding:6px 10px}
 .subchecks{display:flex;gap:6px;flex-wrap:wrap}
 .subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
+@media(max-width:1080px){.dash{grid-template-columns:1fr}.distgrid{grid-template-columns:1fr 1fr}}
 @media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
 @media(max-width:760px){
  .toolbar{margin:10px;border-radius:24px;padding:10px 12px}
  .toolbar h1{font-size:17px;width:100%}
  main{padding:2px 10px 48px}
- .summary{grid-template-columns:1fr 1fr;gap:10px}
- .stat{padding:13px 15px}.stat b{font-size:25px}
+ .dash{grid-template-columns:1fr}
+ .kpis{grid-template-columns:repeat(3,1fr)}
+ .kpi b{font-size:23px}
+ .distgrid{grid-template-columns:1fr}
  .filters input{flex:1 1 100%;min-width:0!important}
  .filters select{flex:1}
  .sheet{padding:18px;border-radius:24px}
  .drawer{top:6px;right:6px;height:calc(100dvh - 12px);padding:18px}
 }
+.bulkbar{display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:10px 14px;
+border-radius:18px;background:color-mix(in srgb,var(--accent) 10%,var(--card));
+border:1px solid color-mix(in srgb,var(--accent) 35%,transparent)}
+.bulkbar.show{display:flex}
+.bulkbar input[type=text]{flex:1;min-width:160px}
+td.selcol,th.selcol{text-align:center;padding-left:4px;padding-right:4px}
 .updwrap{position:relative}.upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
 </style></head><body>
 <div class="toolbar">
@@ -162,6 +204,7 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
   <span class="muted" id="userChip"></span>
   <button onclick="openSettings()">账号与主体</button>
   <button onclick="logout()">退出登录</button>
+  <span class="updwrap"><button onclick="openTransfers()">转移审批</button><span class="upddot" id="trDot"></span></span>
   <button onclick="showHistory()">历史记录</button>
   <button onclick="showValidate()">校验报告</button>
   <span class="updwrap"><button id="updateBtn" onclick="checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
@@ -169,7 +212,7 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
   <button onclick="showSelfcheck()">自检</button>
 </div>
 <main>
-  <div class="summary" id="summary"></div>
+  <div class="dash"><div class="panel" id="statsPanel"></div><div class="panel" id="calPanel"></div></div>
   <div class="tabs" id="tabs"></div>
   <div class="filters">
     <input id="kw" placeholder="搜索编号 / 事项 / 节点 / 等谁" style="min-width:260px" oninput="render()">
@@ -182,8 +225,9 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
     <span class="density" title="行密度"><button id="densCompact" onclick="setDensity('compact')">紧凑</button><button id="densComfort" onclick="setDensity('comfort')">舒适</button></span>
   </div>
   <div class="chips" id="chips"></div>
+  <div class="bulkbar" id="bulkbar"></div>
   <div class="tablewrap"><table><colgroup>
-    <col style="width:76px"><col style="width:72px"><col style="width:84px"><col style="width:240px">
+    <col style="width:38px"><col style="width:76px"><col style="width:72px"><col style="width:84px"><col style="width:240px">
     <col style="width:300px"><col style="width:110px"><col style="width:104px">
     <col style="width:64px"><col style="width:84px"><col style="width:110px"><col style="width:80px">
     <col style="width:120px"><col style="width:76px"><col style="width:220px"></colgroup>
@@ -287,6 +331,16 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
   <button class="primary" id="loginBtn" onclick="doLogin()">登录</button>
   <p class="err" id="loginErr"></p>
 </div></div>
+<div class="modal" id="transferModal"><div class="sheet">
+  <h2>事项转移与通知</h2>
+  <div id="transferBody"><p class="muted">正在读取…</p></div>
+  <div style="margin-top:16px"><button onclick="closeModal('transferModal')">关闭</button></div>
+</div></div>
+<div class="modal" id="handoverModal"><div class="sheet">
+  <h2>离职交接</h2>
+  <div id="handoverBody"></div>
+  <div style="margin-top:16px"><button onclick="closeModal('handoverModal')">关闭</button></div>
+</div></div>
 <div class="modal" id="settingsModal"><div class="sheet">
   <h2>账号与主体设置</h2>
   <div id="settingsBody"></div>
@@ -299,6 +353,8 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 let DATA={items:[],subjects:[],categories:[],confidences:[],summary:{},user:null};
 let NEEDS_SETUP=false;
 let subjectTab="", showEnded=false, proposals=[];
+let calCursor=null, selectedDate="";
+let selectedIds=new Set();
 const COLS=[
  {f:"item_id",label:"事项ID",type:"text",sort:1},
  {f:"subject",label:"主体",type:"enum",sort:1},
@@ -351,7 +407,7 @@ function applyDensity(){const d=localStorage.getItem("ledger-density")||"compact
   const a=$("densCompact"),b=$("densComfort");
   if(a)a.classList.toggle("on",d!=="comfort");if(b)b.classList.toggle("on",d==="comfort")}
 function renderHead(){
-  $("thead").innerHTML=COLS.map(c=>{
+  $("thead").innerHTML='<th class="selcol"><input type="checkbox" id="selAll" title="全选当前显示的在办事项" onchange="toggleSelectAll(this)"></th>'+COLS.map(c=>{
     const on=!!colFilters[c.f];
     const mark=sortState&&sortState.f===c.f
       ?` <span class="sortmark">${sortState.dir>0?"▲":"▼"}</span>`:"";
@@ -367,7 +423,7 @@ function renderHead(){
 }
 function clearColFilter(f){delete colFilters[f];if(panelField===f)closeFilter();render()}
 function clearAllFilters(){
-  colFilters={};sortState=null;subjectTab="";showEnded=false;
+  colFilters={};sortState=null;subjectTab="";showEnded=false;selectedDate="";
   $("kw").value="";$("fcat").value="";$("fconf").value="";$("fstate").value="";
   closeFilter();render();toast("筛选已清除")}
 function closeFilter(){$("filterPanel").classList.remove("open");panelField=null}
@@ -504,7 +560,82 @@ async function load(){DATA=await api("/api/items");
   $("importBtn").style.display=u&&u.role==="admin"?"":"none";$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false)}
   const keep=(id,opts,all)=>{const v=$(id).value;$(id).innerHTML=`<option value="">${all}</option>`+opts.map(c=>`<option>${esc(c)}</option>`).join("");$(id).value=[...$(id).options].some(o=>o.value===v)?v:""};
   keep("fcat",DATA.categories,"全部分类");keep("fconf",DATA.confidences,"全部置信状态");
-  render()}
+  render();refreshTransferDot()}
+
+const dateOf=v=>String(v||"").slice(0,10);
+const pad2=n=>String(n).padStart(2,"0");
+const ymd=(y,m,d)=>`${y}-${pad2(m+1)}-${pad2(d)}`;
+function countBy(rows,f){const c={};rows.forEach(i=>{const x=String(i[f]??"")||"（空）";c[x]=(c[x]||0)+1});
+  return Object.entries(c).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"zh"))}
+function distHtml(title,entries,onclick,maxShow){
+  const top=entries.slice(0,maxShow||7),rest=entries.slice(maxShow||7);
+  if(rest.length)top.push(["其他",rest.reduce((a,e)=>a+e[1],0)]);
+  const max=Math.max(1,...top.map(e=>e[1]));
+  return `<div class="dist"><h4>${title}</h4>`+(top.length?top.map(([k,v])=>
+    `<div class="drow" title="${esc(k)} ${v} 条${onclick?"，点击筛选":""}" ${onclick?`onclick="${onclick(k)}"`:""}>
+     <span class="nm">${esc(k)}</span><span class="track"><i style="width:${Math.round(v/max*100)}%"></i></span>
+     <span class="n">${v}</span></div>`).join("")
+    :'<p class="muted">暂无数据</p>')+"</div>"}
+function renderStats(rows){
+  const now=new Date(),ym=`${now.getFullYear()}-${pad2(now.getMonth()+1)}`;
+  const active=rows.filter(i=>!i.ended),ended=rows.filter(i=>i.ended);
+  const pending=active.filter(i=>["待确认","待分类"].includes(i.confidence)).length;
+  const stale=active.filter(i=>i.days>=3);
+  const band=(lo,hi)=>active.filter(i=>i.days>=lo&&(hi==null||i.days<=hi)).length;
+  const rate=rows.length?Math.round(ended.length/rows.length*100):0;
+  const mNew=rows.filter(i=>dateOf(i.shot_time).startsWith(ym)).length;
+  const mDone=ended.filter(i=>dateOf(i.last_update).startsWith(ym)).length;
+  const kpi=(v,label,cls,extra)=>`<div class="kpi ${cls||""}"><b>${v}</b><span>${label}</span>${extra||""}</div>`;
+  $("statsPanel").innerHTML=
+    `<div class="kpis">${kpi(active.length,"在办")}${kpi(ended.length,"已完成","good")}
+     ${kpi(pending,"待确认/待分类","warn")}${kpi(stale.length,"停滞 3 天+","bad")}
+     ${kpi(rate+"%","完成率","good",`<div class="bar"><i style="width:${rate}%"></i></div>`)}</div>
+     <div class="distgrid">
+     ${distHtml("按主体",countBy(rows,"subject"),k=>`subjectTab=decodeURIComponent('${encq(k)}');render()`)}
+     ${distHtml("按分类",countBy(rows,"category"),k=>`$('fcat').value=decodeURIComponent('${encq(k)}');render()`)}
+     ${distHtml("停滞分档（在办）",[["3–6 天",band(3,6)],["7–13 天",band(7,13)],["14 天+",band(14,null)]],
+        k=>{const m={"3–6 天":[3,6],"7–13 天":[7,13],"14 天+":[14,null]}[k];
+             return `colFilters.days={min:${m[0]},max:${m[1]}};render()`},3)}
+     </div>
+     <div class="monthline">
+       <span class="pill" title="截图时间在本月的事项">本月新增 ${mNew}</span>
+       <span class="pill" title="已完成且最后更新在本月的事项">本月完成 ${mDone}</span>
+       <span class="pill">共 ${rows.length} 条${selectedDate?" · 已按 "+selectedDate+" 筛选":""}</span>
+     </div>`;
+}
+function calMove(n){const c=calCursor||(()=>{const t=new Date();return{y:t.getFullYear(),m:t.getMonth()}})();
+  const d=new Date(c.y,c.m+n,1);calCursor={y:d.getFullYear(),m:d.getMonth()};render()}
+function calToday(){const t=new Date();calCursor={y:t.getFullYear(),m:t.getMonth()};render()}
+function calPick(ds){selectedDate=selectedDate===ds?"":ds;render()}
+function renderCalendar(baseRows){
+  const now=new Date();
+  if(!calCursor)calCursor={y:now.getFullYear(),m:now.getMonth()};
+  const {y,m}=calCursor,today=ymd(now.getFullYear(),now.getMonth(),now.getDate());
+  const counts={};
+  baseRows.forEach(i=>{[dateOf(i.shot_time),dateOf(i.last_update)].forEach(d=>{
+    if(d)counts[d]=(counts[d]||0)+1})});
+  const first=new Date(y,m,1),start=(first.getDay()+6)%7; // 周一为首列
+  const cells=[];
+  for(let k=0;k<42;k++){const d=new Date(y,m,1-start+k);
+    const ds=ymd(d.getFullYear(),d.getMonth(),d.getDate()),cnt=counts[ds]||0;
+    cells.push(`<button class="calday${d.getMonth()!==m?" dim":""}${ds===today?" today":""}${ds===selectedDate?" sel":""}"
+      title="${ds}${cnt?` · ${cnt} 条事项（截图/更新）`:""}，点击按此日筛选"
+      onclick="calPick('${ds}')">${d.getDate()}${cnt?`<span class="cnt">${cnt}</span><span class="dot"></span>`:""}</button>`)}
+  const wk=["日","一","二","三","四","五","六"][now.getDay()];
+  $("calPanel").innerHTML=
+    `<div class="calhead"><span class="ym">${y} 年 ${m+1} 月</span>
+     <button title="上个月" onclick="calMove(-1)">‹</button>
+     <button title="下个月" onclick="calMove(1)">›</button></div>
+     <div class="calclock">今天 ${today} 星期${wk} <span id="calClock"></span></div>
+     <div class="calgrid">${["一","二","三","四","五","六","日"].map(x=>`<div class="wd">${x}</div>`).join("")}${cells.join("")}</div>
+     <div class="calfoot"><button onclick="calToday()">回到本月</button>
+     ${selectedDate?`<span class="chip">${selectedDate} 筛选中<button title="清除日期筛选" onclick="selectedDate='';render()">✕</button></span>`
+       :'<span class="muted">点日期按截图/更新日筛选</span>'}</div>`;
+  tickClock();
+}
+function tickClock(){const el=$("calClock");if(!el)return;const t=new Date();
+  el.textContent=`${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`}
+setInterval(tickClock,1000);
 function render(){
   applyDensity();
   renderHead();
@@ -512,25 +643,23 @@ function render(){
     const n=x?DATA.items.filter(i=>i.subject===x).length:DATA.items.length;
     return `<button class="${subjectTab===x?"on":""}" onclick="subjectTab=decodeURIComponent('${encq(x)}');render()">${esc(x||"全部")} ${n}</button>`}).join("");
   const kw=$("kw").value.trim(),cat=$("fcat").value,conf=$("fconf").value,state=$("fstate").value;
-  let rows=DATA.items.filter(i=>(!subjectTab||i.subject===subjectTab)
+  let baseRows=DATA.items.filter(i=>(!subjectTab||i.subject===subjectTab)
     &&(!cat||i.category===cat)&&(!conf||i.confidence===conf)
     &&(!kw||[i.item_id,i.title,i.node,i.waiting,i.subject].join(" ").includes(kw))
     &&(!state||(state==="active"&&!i.ended)||(state==="ended"&&i.ended)
       ||(state==="stale"&&!i.ended&&i.days>=3)
       ||(state==="pending"&&!i.ended&&["待确认","待分类"].includes(i.confidence)))
     &&passColFilters(i));
-  const s={active:rows.filter(i=>!i.ended).length,ended:rows.filter(i=>i.ended).length,
-    pending:rows.filter(i=>!i.ended&&["待确认","待分类"].includes(i.confidence)).length,
-    stale:rows.filter(i=>!i.ended&&i.days>=3).length};
-  $("summary").innerHTML=[["在办",s.active,""],["已完成",s.ended,""],
-    ["待确认/待分类",s.pending,"warn"],["停滞 3 天+",s.stale,"bad"]]
-    .map(([k,v,c])=>`<div class="stat ${c}"><b>${v??0}</b><span>${k}</span></div>`).join("");
+  let rows=selectedDate?baseRows.filter(i=>dateOf(i.shot_time)===selectedDate
+    ||dateOf(i.last_update)===selectedDate):baseRows;
+  renderStats(rows);renderCalendar(baseRows);
   const rc=$("rowCount");if(rc)rc.textContent=`显示 ${rows.length} / 共 ${DATA.items.length} 行`;
   const active=sortRows(rows.filter(i=>!i.ended)),ended=sortRows(rows.filter(i=>i.ended));
   const showAll=showEnded||state==="ended";
   const cl=v=>`<span class="clamp">${esc(v)}</span>`;
   const tr=i=>`<tr class="${i.ended?"ended":""} ${!i.ended&&i.days>=7?"stale7":!i.ended&&i.days>=3?"stale3":""}"
-    onclick="openDrawer(${i.id})"><td class="nowrap" title="${esc(i.item_id)}">${esc(i.item_id)}</td>
+    onclick="openDrawer(${i.id})"><td class="selcol" onclick="event.stopPropagation()"><input type="checkbox" class="rowsel" value="${i.id}" ${selectedIds.has(i.id)?"checked":""} onchange="toggleSelect(${i.id},this)"></td>
+    <td class="nowrap" title="${esc(i.item_id)}">${esc(i.item_id)}</td>
     <td class="nowrap" title="${esc(i.subject)}">${esc(i.subject)}</td>
     <td class="nowrap" title="${esc(i.category)}">${esc(i.category)}</td>
     <td class="title" title="${esc(i.title)}">${cl(i.title)}</td>
@@ -545,7 +674,8 @@ function render(){
     <td class="nowrap">${i.force_end==="结束"?'<span class="pill done">结束</span>':""}</td>
     <td title="${esc(i.note)}">${cl(i.note)}</td></tr>`;
   $("tbody").innerHTML=active.map(tr).join("")+(showAll?ended.map(tr).join(""):"")
-    ||'<tr><td colspan="14"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建、导入 Excel 台账，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
+    ||'<tr><td colspan="15"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建、导入 Excel 台账，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
+  renderBulkbar(rows);
   $("foldbar").innerHTML=ended.length?`<span>已完成 ${ended.length} 条${showAll?"（已展开，事项列标绿）":"（已折叠）"}</span>`
     +(state==="ended"?"":`<button onclick="showEnded=!showEnded;render()">${showAll?"收起已完成":"展开已完成"}</button>`):"";
 }
@@ -573,7 +703,8 @@ function openDrawer(id){
      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
      <button class="primary" onclick="saveItem(${id||"null"})">保存</button>
      <button onclick="closeDrawer()">取消</button>
-     ${id?`<button style="color:var(--redtext)" onclick="deleteItem(${id})">删除</button>`:""}</div>`;
+     ${id?`<button onclick="selectedIds=new Set([${id}]);closeDrawer();render();window.scrollTo({top:0,behavior:'smooth'})">转移此事项</button>
+     <button style="color:var(--redtext)" onclick="deleteItem(${id})">删除</button>`:""}</div>`;
   $("drawer").classList.add("open");
 }
 function closeDrawer(){$("drawer").classList.remove("open")}
@@ -622,6 +753,134 @@ async function applyProposals(inboxNames,boxId){
   closeModal("proposalModal");closeModal("inboxModal");await load();
   toast(`已落账：新建 ${r.created}、更新 ${r.updated}${r.inbox_done&&r.inbox_done.length?`，${r.inbox_done.length} 张截图已归档`:""}${r.backup?"（已备份）":""}`);
 }
+
+function toggleSelect(id,cb){cb.checked?selectedIds.add(id):selectedIds.delete(id);render()}
+function toggleSelectAll(cb){
+  document.querySelectorAll(".rowsel").forEach(x=>{x.checked=cb.checked;
+    cb.checked?selectedIds.add(+x.value):selectedIds.delete(+x.value)});render()}
+function renderBulkbar(rows){
+  const bar=$("bulkbar");if(!bar)return;
+  const ids=[...selectedIds].filter(id=>DATA.items.some(i=>i.id===id));
+  selectedIds=new Set(ids);
+  bar.className="bulkbar"+(ids.length?" show":"");
+  if(!ids.length){bar.innerHTML="";return}
+  const admin=DATA.user&&DATA.user.role==="admin";
+  const people=(DATA.people||[]).filter(n=>n!==(DATA.user||{}).name);
+  bar.innerHTML=`<b>已选 ${ids.length} 条</b><span class="muted">转移给</span>
+    <select id="trTo">${people.map(n=>`<option>${esc(n)}</option>`).join("")}</select>
+    <input type="text" id="trReason" placeholder="转移理由（可选）">
+    <button class="primary" onclick="submitTransfer()">${admin?"直接转移":"发起转移申请"}</button>
+    <button onclick="selectedIds.clear();render()">取消选择</button>
+    <span class="muted">${admin?"管理员转移即时生效并记历史":"申请需管理员审批，通过后负责人变更"}</span>`;
+}
+async function submitTransfer(ids){
+  const list=ids&&ids.length?ids:[...selectedIds];
+  if(!list.length)return alert("请先勾选事项");
+  const to=$("trTo")?$("trTo").value:"";
+  const reason=$("trReason")?$("trReason").value.trim():"";
+  if(!to)return alert("请选择接收员工");
+  try{const r=await api("/api/transfers",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({item_ids:list,to_owner:to,reason})});
+    selectedIds.clear();await load();refreshTransferDot();
+    toast(r.direct?`已转移 ${r.created.length} 条给 ${to}`
+      :`已提交 ${r.created.length} 条转移申请，待管理员审批`
+      +(r.skipped.length?`（跳过 ${r.skipped.length} 条）`:""));
+  }catch(e){showError("转移失败："+e.message)}
+}
+async function refreshTransferDot(){
+  try{const [t,n]=await Promise.all([api("/api/transfers"),api("/api/notifications")]);
+    const admin=DATA.user&&DATA.user.role==="admin";
+    const mine=t.transfers.filter(x=>x.status==="pending"&&
+      (admin||x.applicant===(DATA.user||{}).name)).length;
+    $("trDot").style.display=(mine||n.unread)?"block":"none";
+  }catch(e){}
+}
+const TR_STATUS={pending:"待审批",approved:"已通过",rejected:"已驳回",withdrawn:"已撤回"};
+async function openTransfers(){
+  openModal("transferModal");
+  const admin=DATA.user&&DATA.user.role==="admin";
+  try{
+    const [t,n]=await Promise.all([api("/api/transfers"),api("/api/notifications")]);
+    const pend=t.transfers.filter(x=>x.status==="pending");
+    const row=x=>`<div class="rowline"><span style="flex:1">
+      <span class="pill ${x.status==="pending"?"pending":x.status==="approved"?"done":""}">${TR_STATUS[x.status]||x.status}</span>
+      <b>${esc(x.item_id)} ${esc(x.title)}</b>
+      <span class="muted">${esc(x.from_owner)} → ${esc(x.to_owner)} · 申请人 ${esc(x.applicant)} · ${esc(x.created)}</span>
+      ${x.reason?`<br><span class="muted">理由：${esc(x.reason)}</span>`:""}
+      ${x.opinion?`<br><span class="muted">审批意见：${esc(x.opinion)}（${esc(x.approver)} ${esc(x.decided)}）</span>`:""}
+      </span>
+      ${x.status==="pending"&&admin?`<button class="primary" onclick="decideTransfer(${x.id},true)">通过</button>
+        <button onclick="decideTransfer(${x.id},false)">驳回</button>`:""}
+      ${x.status==="pending"&&!admin&&x.applicant===(DATA.user||{}).name
+        ?`<button onclick="withdrawTransfer(${x.id})">撤回</button>`:""}
+      </div>`;
+    $("transferBody").innerHTML=
+      `<h3>${admin?"待审批转移":"我的转移申请"}（${pend.length}）</h3>`
+      +(pend.length?pend.map(row).join(""):'<p class="muted">暂无待审批申请。勾选表格事项即可发起转移。</p>')
+      +`<h3>转移记录</h3>`
+      +(t.transfers.filter(x=>x.status!=="pending").slice(0,30).map(row).join("")
+        ||'<p class="muted">暂无记录。</p>')
+      +`<h3>通知${n.unread?`（${n.unread} 条未读）`:""}</h3>`
+      +(n.notifications.length?n.notifications.map(x=>
+        `<div class="rowline"><span style="${x.is_read?"":"font-weight:600"}">${esc(x.text)}
+         <span class="muted">${esc(x.created)}</span></span></div>`).join("")
+        :'<p class="muted">暂无通知。</p>')
+      +(n.unread?'<button class="primary" onclick="markNotifsRead()">全部标为已读</button>':"");
+    refreshTransferDot();
+  }catch(e){$("transferBody").innerHTML=`<p class="err">读取失败：${esc(e.message)}</p>`}
+}
+async function decideTransfer(id,approve){
+  const opinion=prompt(approve?"审批意见（可选）：":"驳回意见：")||"";
+  try{await api("/api/transfers/decide",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({id,approve,opinion})});
+    toast(approve?"已通过，负责人已变更":"已驳回");await load();openTransfers();
+  }catch(e){showError(e.message)}
+}
+async function withdrawTransfer(id){
+  if(!confirm("撤回这条转移申请？"))return;
+  try{await api("/api/transfers/withdraw",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+    toast("已撤回");openTransfers();
+  }catch(e){showError(e.message)}
+}
+async function markNotifsRead(){
+  try{await api("/api/notifications/read",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:"{}"});openTransfers()}
+  catch(e){showError(e.message)}
+}
+function openHandover(nameEnc){
+  const name=decodeURIComponent(nameEnc);
+  const people=(DATA.people||[]).filter(n=>n!==name);
+  const mine=DATA.items.filter(i=>i.owner===name);
+  const active=mine.filter(i=>!i.ended).length;
+  $("handoverBody").innerHTML=`
+    <p>把 <b>${esc(name)}</b> 名下事项一次性转给指定员工，执行后原账号自动停用，逐条记历史并生成交接清单。</p>
+    <p class="muted">该员工名下共 ${mine.length} 条（在办 ${active} 条）。</p>
+    <div class="setrow"><span>接收员工</span>
+      <select id="hoTo">${people.map(n=>`<option>${esc(n)}</option>`).join("")}</select>
+      <span>范围</span><select id="hoScope">
+        <option value="active">只交接在办</option><option value="all">全部（含已完成）</option></select>
+      <button class="primary" onclick="submitHandover(decodeURIComponent('${encq(name)}'))">确认交接并停用账号</button></div>
+    <div id="handoverResult"></div>`;
+  openModal("handoverModal");
+}
+async function submitHandover(name){
+  const to=$("hoTo").value,scope=$("hoScope").value;
+  if(!to)return alert("请选择接收员工");
+  if(!confirm(`确认离职交接：${name} 的${scope==="all"?"全部":"在办"}事项转给 ${to}，并停用 ${name} 的账号？`))return;
+  try{const r=await api("/api/handover",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({from_user:name,to_user:to,scope,confirm:true})});
+    $("handoverResult").innerHTML=`<h3>交接清单（共 ${r.count} 条）</h3>`
+      +r.items.map(it=>`<div class="rowline"><span><b>${esc(it.item_id)} ${esc(it.title)}</b>
+        <span class="muted">${esc(it.subject)} · ${esc(it.category)} · ${it.ended?"已完成":"在办"}</span></span></div>`).join("")
+      +`<p><a class="btn" href="/api/handover/export?id=${r.id}">导出交接清单 CSV</a></p>`;
+    toast(`交接完成：${r.count} 条已转给 ${to}，${name} 账号已停用`);
+    await load();
+  }catch(e){showError("交接失败："+e.message)}
+}
 /* ---- 账号与主体设置 ---- */
 let SETTINGS={users:[],subjects:[]};
 async function openSettings(){
@@ -640,7 +899,8 @@ async function openSettings(){
         onchange="setUserSubjects(${x.id},this)"> ${esc(sub)}</label>`).join("")}</span>
       <span style="flex:1"></span>
       <button onclick="resetUserPass(${x.id},'${encq(x.name)}')">重置密码</button>
-      ${x.id!==u.id?`<button onclick="toggleUser(${x.id},${x.active?0:1})">${x.active?"停用":"启用"}</button>`:""}
+      ${x.id!==u.id?`<button onclick="toggleUser(${x.id},${x.active?0:1})">${x.active?"停用":"启用"}</button>
+      <button onclick="openHandover('${encq(x.name)}')">离职交接</button>`:""}
       </div>`).join("")
       +`<div class="setrow"><input type="text" id="nuName" placeholder="新员工姓名">
         <input type="text" id="nuPass" placeholder="初始密码（至少4位）">
