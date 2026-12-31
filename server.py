@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.3"
+VERSION = "1.8.4"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
@@ -380,7 +380,7 @@ def login_user(name, password):
         if not r or not verify_password(password, r["pass_hash"]):
             raise ValueError("姓名或密码不对")
         if not r["active"]:
-            raise ValueError("账号已停用，请联系管理员")
+            raise ValueError("账号已停用")
         token = secrets.token_urlsafe(32)
         expires = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
         c.execute("DELETE FROM sessions WHERE expires<?",
@@ -734,8 +734,8 @@ def _do_transfer(c, item, to_owner, applicant, approver, reason, opinion=""):
               (to_owner, _now(), item["id"]))
     add_history(c, item.get("item_id", ""),
                 f"事项转移：{old or '（无）'} → {to_owner}",
-                f"申请人 {applicant}；审批人 {approver}；理由：{reason or '—'}"
-                + (f"；审批意见：{opinion}" if opinion else ""),
+                f"申请人 {applicant}；处理人 {approver}；理由：{reason or '—'}"
+                + (f"；处理意见：{opinion}" if opinion else ""),
                 approver, item.get("source_group", ""))
 
 
@@ -782,14 +782,14 @@ def create_transfers(user, item_db_ids, to_owner, reason):
             if direct:
                 _do_transfer(c, item, to_owner, user["name"], user["name"], reason)
                 notify(c, to_owner,
-                       f"管理员已把事项「{item.get('item_id','')} {item.get('title','')}」转移给你")
+                       f"已把事项「{item.get('item_id','')} {item.get('title','')}」转移给你")
                 if item.get("owner") and item["owner"] != user["name"]:
                     notify(c, item["owner"],
-                           f"管理员已把你的事项「{item.get('item_id','')} {item.get('title','')}」转移给 {to_owner}")
+                           f"已把你的事项「{item.get('item_id','')} {item.get('title','')}」转移给 {to_owner}")
             else:
                 for adm in c.execute("SELECT name FROM users WHERE role='admin' AND active=1"):
                     notify(c, adm["name"],
-                           f"{user['name']} 申请把事项「{item.get('item_id','')} {item.get('title','')}」转移给 {to_owner}，待审批")
+                           f"{user['name']} 申请把事项「{item.get('item_id','')} {item.get('title','')}」转移给 {to_owner}，待处理")
     return {"created": created, "skipped": skipped, "direct": direct,
             "status": "approved" if direct else "pending"}
 
@@ -819,7 +819,7 @@ def decide_transfer(admin, transfer_id, approve, opinion=""):
             notify(c, t["to_owner"],
                    f"事项「{t['item_id']} {t['title']}」已转移给你（{t['from_owner']} → {t['to_owner']}）")
             notify(c, t["applicant"],
-                   f"你申请转移的事项「{t['item_id']} {t['title']}」已审批通过")
+                   f"你申请转移的事项「{t['item_id']} {t['title']}」已通过")
         else:
             c.execute("UPDATE transfers SET status='rejected',approver=?,opinion=?,decided=? WHERE id=?",
                       (admin["name"], opinion, _now(), t["id"]))
@@ -922,6 +922,138 @@ def get_handover(admin, hid):
     d["items"] = json.loads(d.pop("items_json") or "[]")
     d["count"] = d.get("item_count", len(d["items"]))
     return d
+
+
+
+# ---------- 管理员员工统计（每周/每月） ----------
+# 口径：新建=负责人名下事项截图时间落在周期内（截图时间为空时用最后更新）；
+# 完成=强制结束「结束」且最后更新落在周期内（按当前负责人）；
+# 节点更新=历史记录按操作人、历史时间落在周期内（新建/转移记录不重复计）；
+# 转移转入/转出=历史「事项转移」记录（含审批转移与离职交接）；
+# 当前在办/停滞/待确认=当前快照（按负责人）。历史无操作人/事项无负责人归「未记录」。
+
+def _period_starts(period, offset, today=None):
+    today = today or date.today()
+    starts = []
+    if period == "month":
+        base = today.year * 12 + (today.month - 1) + offset
+        for k in range(5, -1, -1):
+            t = base - k
+            starts.append(date(t // 12, t % 12 + 1, 1))
+    else:
+        monday = today - timedelta(days=today.weekday()) + timedelta(weeks=offset)
+        starts = [monday - timedelta(weeks=k) for k in range(7, -1, -1)]
+    return starts
+
+
+def _period_label(period, start):
+    if period == "month":
+        return f"{start.year}-{start.month:02d}"
+    end = start + timedelta(days=6)
+    return f"{start.month:02d}-{start.day:02d}~{end.month:02d}-{end.day:02d}"
+
+
+def _date_of(v):
+    s = parse_dt(v)
+    try:
+        return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+
+
+def employee_stats(period="week", offset=0):
+    period = "month" if period == "month" else "week"
+    try:
+        offset = int(offset)
+    except (TypeError, ValueError):
+        offset = 0
+    offset = max(-104, min(0, offset))
+    starts = _period_starts(period, offset)
+    span = [(_period_label(period, st), st,
+             (date(st.year + (st.month == 12), st.month % 12 + 1, 1)
+              if period == "month" else st + timedelta(weeks=1)))
+            for st in starts]
+    with db() as c:
+        users = [dict(r) for r in c.execute("SELECT * FROM users ORDER BY id")]
+        items = list_items(c)
+        history = [dict(r) for r in c.execute("SELECT * FROM history ORDER BY id")]
+    names = [u["name"] for u in users]
+    meta = {u["name"]: {"role": u["role"], "active": bool(u["active"]),
+                        "account": True} for u in users}
+    def ensure(name):
+        name = (name or "").strip() or "未记录"
+        if name not in meta:
+            meta[name] = {"role": "employee", "active": True, "account": False}
+            names.append(name)
+        return name
+    for i in items:
+        ensure(i.get("owner"))
+    for h in history:
+        ensure(h.get("operator"))
+    transfer_re = re.compile(r"事项转移：(.+?) → (.+)")
+    for h in history:
+        m = transfer_re.search(h.get("node_change") or "")
+        if m:
+            ensure("" if m.group(1).strip() == "（无）" else m.group(1))
+            ensure(m.group(2))
+    if "未记录" in names:  # 未记录排最后
+        names.remove("未记录"); names.append("未记录")
+    blank = lambda: {"created": 0, "completed": 0, "updates": 0,
+                     "transfer_in": 0, "transfer_out": 0}
+    series = {n: [blank() for _ in span] for n in names}
+    def bucket(d):
+        if d is None:
+            return None
+        for idx, (_, st, en) in enumerate(span):
+            if st <= d < en:
+                return idx
+        return None
+    for i in items:
+        owner = ensure(i.get("owner"))
+        b = bucket(_date_of(i.get("shot_time")) or _date_of(i.get("last_update")))
+        if b is not None:
+            series[owner][b]["created"] += 1
+        if i["ended"]:
+            b = bucket(_date_of(i.get("last_update")))
+            if b is not None:
+                series[owner][b]["completed"] += 1
+    for h in history:
+        b = bucket(_date_of(h.get("time")))
+        if b is None:
+            continue
+        change = h.get("node_change") or ""
+        m = transfer_re.search(change)
+        if m:
+            frm = ensure("" if m.group(1).strip() == "（无）" else m.group(1))
+            to = ensure(m.group(2))
+            series[to][b]["transfer_in"] += 1
+            series[frm][b]["transfer_out"] += 1
+        elif change.startswith("新建"):
+            continue
+        else:
+            series[ensure(h.get("operator"))][b]["updates"] += 1
+    employees = []
+    for n in names:
+        mine = [i for i in items if ensure(i.get("owner")) == n]
+        active = [i for i in mine if not i["ended"]]
+        cur = series[n][-1]
+        employees.append({
+            "name": n, **meta[n], **cur,
+            "processed": cur["created"] + cur["completed"] + cur["updates"],
+            "active": len(active),
+            "stale": sum(1 for i in active if i["days"] is not None and i["days"] >= 3),
+            "pending": sum(1 for i in active
+                           if i["confidence"] in ("待确认", "待分类")),
+            "series": series[n]})
+    return {"period": period, "offset": offset,
+            "periods": [{"label": lb, "start": st.isoformat(),
+                         "end": (en - timedelta(days=1)).isoformat()}
+                        for lb, st, en in span],
+            "current_label": span[-1][0], "employees": employees,
+            "notes": "新建按截图时间（空时用最后更新）；完成按强制结束且最后更新在周期内；"
+                     "节点更新按历史记录操作人（新建/转移不重复计）；"
+                     "转移含审批转移与离职交接；当前在办/停滞/待确认为当前快照；"
+                     "无操作人/无负责人归「未记录」。"}
 
 
 # ---------- Excel 导入 / 导出 ----------
@@ -1846,6 +1978,29 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(body, 200, "text/csv; charset=utf-8",
                            {"Content-Disposition":
                             "attachment; filename*=UTF-8''%E4%BA%A4%E6%8E%A5%E6%B8%85%E5%8D%95.csv"})
+            elif path in ("/api/employee-stats", "/api/employee-stats/export"):
+                if not self.require_user(admin=True):
+                    return
+                qs = parse_qs(urlparse(self.path).query)
+                stats = employee_stats((qs.get("period") or ["week"])[0],
+                                       (qs.get("offset") or ["0"])[0])
+                if path.endswith("/export"):
+                    lines = ["员工,周期,新建,完成,节点更新,处理合计,转移转入,转移转出,"
+                             "当前在办,停滞3天+,待确认"]
+                    for e in stats["employees"]:
+                        row = [e["name"], stats["current_label"], e["created"],
+                               e["completed"], e["updates"], e["processed"],
+                               e["transfer_in"], e["transfer_out"], e["active"],
+                               e["stale"], e["pending"]]
+                        lines.append(",".join(
+                            '"' + str(x).replace('"', '""') + '"' for x in row))
+                    body = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+                    self._send(body, 200, "text/csv; charset=utf-8",
+                               {"Content-Disposition":
+                                "attachment; filename*=UTF-8''"
+                                "%E5%91%98%E5%B7%A5%E7%BB%9F%E8%AE%A1.csv"})
+                else:
+                    self.send_json(stats)
             elif path == "/api/history":
                 user = self.require_user()
                 if not user:

@@ -387,7 +387,7 @@ def t_transfers_handover():
         assert c.execute("SELECT owner FROM items WHERE id=?", (a,)).fetchone()[0] == "员工丙"
         hist = [x["node_change"] + x["evidence"] for x in c.execute(
             "SELECT * FROM history WHERE item_id='9101'")]
-        assert any("事项转移：员工乙 → 员工丙" in h and "审批人 管理员甲" in h
+        assert any("事项转移：员工乙 → 员工丙" in h and "处理人 管理员甲" in h
                    for h in hist), hist
     assert server.list_notifications(
         {"name": "员工丙"})["unread"] >= 1
@@ -425,6 +425,107 @@ def t_transfers_handover():
     return "申请审批通过/驳回/撤回/批量/管理员直转/离职交接停用+清单/历史留痕/权限隔离"
 
 
+def t_employee_stats_role_ui():
+    from datetime import date, timedelta
+    today = date.today()
+    d = lambda n: (today - timedelta(days=n)).isoformat()
+    with server.db() as c:
+        for name in ("统计甲", "统计乙"):
+            if not c.execute("SELECT id FROM users WHERE name=?", (name,)).fetchone():
+                server.create_user(c, name, "stat-pass", "employee", [])
+        def add(iid, owner, shot, upd, ended="", conf="已确认"):
+            c.execute("INSERT INTO items(sort_order,item_id,subject,title,category,node,"
+                      "shot_time,force_end,owner,confidence,last_update)"
+                      " VALUES(999,?,?,?,?,?,?,?,?,?,?)",
+                      (iid, "中卫", f"统计示例{iid}", "临时工作", "进行中",
+                       shot, ended, owner, conf, upd))
+        add("9201", "统计甲", d(0), d(0))
+        add("9202", "统计甲", d(10), d(10), conf="待确认")
+        add("9203", "统计甲", d(20), d(0), ended="结束")
+        add("9204", "统计乙", d(0), d(0))
+        add("9205", "统计乙", d(0), d(0))
+        add("9206", "", d(0), d(0))
+        def hist(time, change, operator):
+            c.execute("INSERT INTO history(time,item_id,node_change,evidence,operator,"
+                      "source_group) VALUES(?,?,?,?,?,?)",
+                      (time, "9201", change, "", operator, ""))
+        hist(d(0), "节点推进一", "统计甲"); hist(d(0), "节点推进二", "统计甲")
+        hist(d(8), "上周推进", "统计甲"); hist(d(0), "新建：进行中", "统计甲")
+        hist(d(0), "事项转移：统计乙 → 统计甲", "管理员甲")
+        hist(d(0), "无操作人记录", "")
+    wk = server.employee_stats("week", 0)
+    assert len(wk["periods"]) == 8, wk["periods"]
+    by = {e["name"]: e for e in wk["employees"]}
+    a, b = by["统计甲"], by["统计乙"]
+    assert a["created"] == 1 and a["completed"] == 1 and a["updates"] == 2, a
+    assert a["transfer_in"] == 1 and b["transfer_out"] == 1, (a, b)
+    assert a["active"] == 2 and a["stale"] == 1 and a["pending"] == 1, a
+    assert a["series"][-2]["created"] >= 1, a["series"]  # 10天前在近两周内
+    assert by["未记录"]["updates"] >= 1, by.get("未记录")
+    mo = server.employee_stats("month", 0)
+    assert len(mo["periods"]) == 6
+    assert server.employee_stats("week", -1)["current_label"] != wk["current_label"]
+    # API 权限：管理员 200、员工 403、CSV 可导出
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    def login(name, pw):
+        r = urllib.request.Request(base + "/api/auth/login", method="POST",
+            data=json.dumps({"name": name, "password": pw}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.headers.get("Set-Cookie", "").split(";")[0]
+    def get(path, cookie):
+        r = urllib.request.Request(base + path, headers={"Cookie": cookie})
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+    try:
+        ac = login("管理员甲", "admin-pass"); ec = login("员工乙", "emp-pass")
+        code, body = get("/api/employee-stats?period=week", ac)
+        assert code == 200 and "统计甲" in body, (code, body[:200])
+        code, _ = get("/api/employee-stats?period=week", ec)
+        assert code == 403, code
+        code, body = get("/api/employee-stats/export?period=month", ac)
+        assert code == 200 and "员工,周期,新建" in body, (code, body[:200])
+        code, _ = get("/api/employee-stats/export", ec)
+        assert code == 403, code
+    finally:
+        srv.shutdown()
+    # 前台角色区分：员工渲染 DOM（去掉 data-admin-only 节点）无管理员入口/文案
+    from html.parser import HTMLParser
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    for must in ('id="empStatsBtn" data-admin-only', "员工统计", "empBarChart",
+                 "empLineChart", "empDrill", "导出 CSV", "applyRoleUI",
+                 "我的转移", "处理中", "已通过", "未通过"):
+        assert must in html, f"员工统计/角色区分缺 {must}"
+    VOID = {"input", "br", "img", "hr", "meta", "link", "col"}
+    class Strip(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.stack = []; self.text = []
+        def handle_starttag(self, tag, attrs):
+            if tag in VOID:
+                return
+            skip = bool(self.stack and self.stack[-1]) or tag in ("script", "style") \
+                or "data-admin-only" in dict(attrs)
+            self.stack.append(skip)
+        def handle_endtag(self, tag):
+            if tag not in VOID and self.stack:
+                self.stack.pop()
+        def handle_data(self, data):
+            if not (self.stack and self.stack[-1]):
+                self.text.append(data)
+    st = Strip(); st.feed(html); visible = "".join(st.text)
+    for banned in ("管理员", "审批", "员工统计", "账号与主体", "离职交接",
+                   "AI 设置", "导入 Excel", "检查更新", "备份恢复", "开通账号"):
+        assert banned not in visible, f"员工前台仍有管理员痕迹：{banned}"
+    return "周/月统计数字/转移/未记录/API403/CSV/员工DOM无管理员痕迹"
+
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -440,6 +541,7 @@ def main():
     check("列序/无下一步/备注原文", t_columns_and_note)
     check("统计区/实时日历", t_stats_calendar)
     check("事项转移/离职交接", t_transfers_handover)
+    check("员工统计/前台角色区分", t_employee_stats_role_ui)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

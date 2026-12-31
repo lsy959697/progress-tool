@@ -190,24 +190,41 @@ border:1px solid color-mix(in srgb,var(--accent) 35%,transparent)}
 .bulkbar.show{display:flex}
 .bulkbar input[type=text]{flex:1;min-width:160px}
 td.selcol,th.selcol{text-align:center;padding-left:4px;padding-right:4px}
-.updwrap{position:relative}.upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+.updwrap{position:relative}
+.sheet.wide{max-width:1180px}
+.empctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--card)}
+.seg button{border:none;border-radius:0;padding:7px 16px;background:transparent}
+.seg button.on{background:var(--text);color:var(--bg)}
+.empwrap{overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+table.emptable{min-width:980px}
+table.emptable th{cursor:pointer}
+table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeric:tabular-nums}
+.empname{cursor:pointer;color:var(--accent);font-weight:600;white-space:nowrap}
+.chartgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
+.chartbox{border:1px solid var(--line);border-radius:16px;padding:12px 14px;background:var(--card);min-width:0}
+.chartbox h3{margin:0 0 8px;font-size:14px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px}
+@media(max-width:760px){.chartgrid{grid-template-columns:1fr}}.upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
 </style></head><body>
 <div class="toolbar">
   <h1>项目台账</h1>
   <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
   <button class="primary" onclick="openInbox()">数据引入</button>
   <button onclick="openModal('proposalModal')">导入 Marvis 提案</button>
-  <button id="importBtn" onclick="document.getElementById('excelFile').click()">导入 Excel 台账</button>
-  <input type="file" id="excelFile" accept=".xlsx" hidden onchange="importExcel(this)">
+  <button id="importBtn" data-admin-only onclick="document.getElementById('excelFile').click()">导入 Excel 台账</button>
+  <input type="file" id="excelFile" data-admin-only accept=".xlsx" hidden onchange="importExcel(this)">
   <a class="btn" href="/api/export-excel">导出 Excel</a>
   <div class="spacer"></div>
   <span class="muted" id="userChip"></span>
-  <button onclick="openSettings()">账号与主体</button>
+  <button id="settingsBtn" onclick="openSettings()">设置</button>
+  <button id="empStatsBtn" data-admin-only onclick="openEmpStats()">员工统计</button>
   <button onclick="logout()">退出登录</button>
-  <span class="updwrap"><button onclick="openTransfers()">转移审批</button><span class="upddot" id="trDot"></span></span>
+  <span class="updwrap"><button id="transferBtn" onclick="openTransfers()">我的转移</button><span class="upddot" id="trDot"></span></span>
   <button onclick="showHistory()">历史记录</button>
   <button onclick="showValidate()">校验报告</button>
-  <span class="updwrap"><button id="updateBtn" onclick="checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
+  <span class="updwrap" data-admin-only><button id="updateBtn" onclick="checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
   <span class="muted" id="verTop"></span>
   <button onclick="showSelfcheck()">自检</button>
 </div>
@@ -271,7 +288,7 @@ td.selcol,th.selcol{text-align:center;padding-left:4px;padding-right:4px}
     <button class="primary" id="aiBtn" onclick="aiRecognize()">AI 识别生成提案</button>
     <span class="muted" id="aiStatus"></span>
   </div>
-  <details style="margin-top:12px">
+  <details id="aiSettings" data-admin-only style="margin-top:12px">
     <summary style="cursor:pointer">AI 设置（API key / 模型）<span class="muted" id="aiCfgState"></span></summary>
     <div style="display:grid;gap:8px;margin-top:10px">
       <input id="aiKey" type="password" placeholder="DeepSeek API key（sk-…，留空不改）" autocomplete="off">
@@ -332,17 +349,22 @@ td.selcol,th.selcol{text-align:center;padding-left:4px;padding-right:4px}
   <p class="err" id="loginErr"></p>
 </div></div>
 <div class="modal" id="transferModal"><div class="sheet">
-  <h2>事项转移与通知</h2>
+  <h2 id="transferTitle">事项转移与通知</h2>
   <div id="transferBody"><p class="muted">正在读取…</p></div>
   <div style="margin-top:16px"><button onclick="closeModal('transferModal')">关闭</button></div>
 </div></div>
-<div class="modal" id="handoverModal"><div class="sheet">
+<div class="modal" id="handoverModal" data-admin-only><div class="sheet">
   <h2>离职交接</h2>
   <div id="handoverBody"></div>
   <div style="margin-top:16px"><button onclick="closeModal('handoverModal')">关闭</button></div>
 </div></div>
+<div class="modal" id="empStatsModal" data-admin-only><div class="sheet wide">
+  <h2>员工统计 <span class="muted" id="empStatsSub"></span></h2>
+  <div id="empStatsBody"><p class="muted">正在读取…</p></div>
+  <div style="margin-top:16px"><button onclick="closeModal('empStatsModal')">关闭</button></div>
+</div></div>
 <div class="modal" id="settingsModal"><div class="sheet">
-  <h2>账号与主体设置</h2>
+  <h2 id="settingsTitle">设置</h2>
   <div id="settingsBody"></div>
   <div style="margin-top:16px"><button onclick="closeModal('settingsModal')">关闭</button></div>
 </div></div>
@@ -517,7 +539,7 @@ async function api(path,opt,retries){
       const txt=await r.text();let d={};
       try{d=txt?JSON.parse(txt):{}}catch(e){throw new Error("本地服务返回异常（HTTP "+r.status+"），请重启工具后刷新页面")}
       if(r.status===401&&d.auth_required){showLogin(d.needs_setup);
-        throw new Error(d.needs_setup?"请先创建管理员账号":"请先登录")}
+        throw new Error(d.needs_setup?"请先创建账号":"请先登录")}
       if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
       return d;
     }catch(e){
@@ -531,10 +553,10 @@ async function api(path,opt,retries){
 }
 function showLogin(setup){
   NEEDS_SETUP=!!setup;
-  $("loginTitle").textContent=setup?"创建管理员账号":"登录项目台账";
+  $("loginTitle").textContent=setup?"创建账号":"登录项目台账";
   $("loginHint").textContent=setup
-    ?"首次使用：创建管理员账号（你本人），现有台账数据不会丢。之后可开通员工账号。"
-    :"输入姓名和密码。本地账号防误看误改，数据只存本机。";
+    ?"首次使用：创建你的账号，现有台账数据不会丢。"
+    :"输入姓名和密码。数据只存本机。";
   $("loginBtn").textContent=setup?"创建并进入":"登录";
   $("loginOverlay").classList.add("open");
   setTimeout(()=>$("loginName").focus(),50)}
@@ -548,16 +570,97 @@ async function doLogin(){
   }catch(e){$("loginErr").textContent=e.message}}
 async function logout(){
   try{await api("/api/auth/logout",{method:"POST"})}catch(e){}
-  DATA={items:[],subjects:[],categories:[],confidences:[],summary:{},user:null};
-  render();showLogin(false)}
+  location.reload()}
 async function checkAuth(){
   const st=await api("/api/auth/status");
   if(st.needs_setup||!st.user){showLogin(st.needs_setup);return false}
   return true}
+
+const isAdmin=()=>!!(DATA.user&&DATA.user.role==="admin");
+function applyRoleUI(u){
+  const admin=u&&u.role==="admin";
+  $("userChip").textContent=u?(admin?`${u.name}（管理员）`:u.name):"";
+  if($("settingsBtn"))$("settingsBtn").textContent=admin?"账号与主体":"我的账号";
+  if($("transferBtn"))$("transferBtn").textContent=admin?"转移审批":"我的转移";
+  if($("settingsTitle"))$("settingsTitle").textContent=admin?"账号与主体设置":"我的账号";
+  if($("transferTitle"))$("transferTitle").textContent=admin?"事项转移与通知":"我的转移与通知";
+  if(u&&!admin)document.querySelectorAll("[data-admin-only]").forEach(el=>el.remove());
+}
+/* ---- 管理员：员工统计 ---- */
+let empPeriod="week",empOffset=0,empSort={f:"processed",dir:-1},EMP=null;
+const EMP_COLS=[["name","员工"],["created","新建"],["completed","完成"],["updates","节点更新"],
+ ["processed","处理合计"],["transfer_in","转移转入"],["transfer_out","转移转出"],
+ ["active","当前在办"],["stale","停滞3天+"],["pending","待确认"]];
+async function openEmpStats(){openModal("empStatsModal");await loadEmpStats()}
+async function loadEmpStats(){
+  $("empStatsBody").innerHTML='<p class="muted">正在读取…</p>';
+  try{EMP=await api(`/api/employee-stats?period=${empPeriod}&offset=${empOffset}`);
+    renderEmpStats();
+  }catch(e){$("empStatsBody").innerHTML=`<p class="err">读取失败：${esc(e.message)}</p>`}}
+function empSetPeriod(p){empPeriod=p;empOffset=0;loadEmpStats()}
+function empMove(n){empOffset=Math.min(0,empOffset+n);loadEmpStats()}
+function empSortBy(f){if(empSort.f===f)empSort.dir*=-1;else empSort={f,dir:f==="name"?1:-1};renderEmpStats()}
+function empDrill(nameEnc){const name=decodeURIComponent(nameEnc);
+  colFilters.owner={vals:[name==="未记录"?"":name]};
+  closeModal("empStatsModal");render();
+  toast(`已按负责人「${name}」筛选事项`);window.scrollTo({top:0,behavior:"smooth"})}
+const EMP_COLORS=["#007aff","#248a3d","#b54708","#af52de","#ff6482","#64d2ff","#ffd60a","#8e8e93"];
+function empBarChart(rows){
+  const W=520,H=230,pad=34,max=Math.max(1,...rows.map(e=>e.processed));
+  const bw=Math.min(56,(W-pad*2)/Math.max(1,rows.length)-14);
+  const bars=rows.map((e,i)=>{const x=pad+i*((W-pad*2)/Math.max(1,rows.length))+6;
+    const h=Math.round((H-70)*e.processed/max),y=H-42-h;
+    return `<rect x="${x}" y="${y}" width="${bw}" height="${h}" rx="6" fill="${EMP_COLORS[i%8]}"><title>${esc(e.name)} 处理合计 ${e.processed}</title></rect>
+    <text x="${x+bw/2}" y="${y-5}" text-anchor="middle" font-size="12" fill="currentColor">${e.processed}</text>
+    <text x="${x+bw/2}" y="${H-24}" text-anchor="middle" font-size="12" fill="currentColor">${esc(e.name.slice(0,5))}</text>`}).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="各员工处理合计柱状图">${bars}
+    <line x1="${pad}" y1="${H-42}" x2="${W-pad}" y2="${H-42}" stroke="var(--line)"/></svg>`}
+function empLineChart(rows,periods){
+  const top=rows.slice(0,6),W=520,H=230,pad=36;
+  const vals=top.flatMap(e=>e.series.map(x=>x.created+x.completed+x.updates));
+  const max=Math.max(1,...vals),n=periods.length;
+  const X=i=>pad+i*(W-pad*2)/Math.max(1,n-1),Y=v=>H-48-(H-82)*v/max;
+  const lines=top.map((e,ei)=>{const pts=e.series.map((x,i)=>
+      `${X(i)},${Y(x.created+x.completed+x.updates)}`).join(" ");
+    const dots=e.series.map((x,i)=>{const v=x.created+x.completed+x.updates;
+      return `<circle cx="${X(i)}" cy="${Y(v)}" r="3.5" fill="${EMP_COLORS[ei%8]}"><title>${esc(e.name)} ${esc(periods[i].label)} 处理 ${v}</title></circle>`}).join("");
+    return `<polyline points="${pts}" fill="none" stroke="${EMP_COLORS[ei%8]}" stroke-width="2.5" stroke-linejoin="round"/>${dots}`}).join("");
+  const labels=periods.map((p,i)=>`<text x="${X(i)}" y="${H-26}" text-anchor="middle" font-size="10.5" fill="currentColor">${esc(empPeriod==="month"?p.label.slice(2):p.label.split("~")[0])}</text>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="处理量趋势折线图">${lines}${labels}
+    <line x1="${pad}" y1="${H-48}" x2="${W-pad}" y2="${H-48}" stroke="var(--line)"/></svg>
+    <div class="legend">${top.map((e,i)=>`<span><i style="background:${EMP_COLORS[i%8]}"></i>${esc(e.name)}</span>`).join("")}</div>`}
+function renderEmpStats(){
+  if(!EMP)return;
+  const rows=[...EMP.employees].sort((a,b)=>{
+    const x=a[empSort.f],y=b[empSort.f];
+    return (typeof x==="number"?x-y:String(x).localeCompare(String(y),"zh"))*empSort.dir});
+  $("empStatsSub").textContent=`· ${empPeriod==="week"?"每周（最近8周）":"每月（最近6月）"} · 当前周期 ${EMP.current_label}`;
+  const head=EMP_COLS.map(([f,label])=>`<th class="${f==="name"?"":"num"}" onclick="empSortBy('${f}')" title="点击排序">${label}${empSort.f===f?(empSort.dir>0?" ▲":" ▼"):""}</th>`).join("");
+  const body=rows.map(e=>`<tr><td><span class="empname" title="点击看其事项" onclick="empDrill('${encq(e.name)}')">${esc(e.name)}</span>
+    ${e.role==="admin"?'<span class="pill done">管理员</span>':""}${e.active?"":'<span class="pill pending">已停用</span>'}${e.account?"":'<span class="pill">非账号</span>'}</td>
+    ${EMP_COLS.slice(1).map(([f])=>`<td class="num">${e[f]}</td>`).join("")}</tr>`).join("");
+  $("empStatsBody").innerHTML=`
+    <div class="empctl">
+      <span class="seg"><button class="${empPeriod==="week"?"on":""}" onclick="empSetPeriod('week')">每周</button>
+      <button class="${empPeriod==="month"?"on":""}" onclick="empSetPeriod('month')">每月</button></span>
+      <button onclick="empMove(-1)">‹ 上一周期</button>
+      <button onclick="empMove(1)" ${empOffset>=0?"disabled":""}>下一周期 ›</button>
+      <button onclick="empOffset=0;loadEmpStats()" ${empOffset===0?"disabled":""}>回到当前</button>
+      <span class="muted">${EMP.periods[0].label} … ${EMP.current_label}</span>
+      <span style="flex:1"></span>
+      <a class="btn" href="/api/employee-stats/export?period=${empPeriod}&offset=${empOffset}">导出 CSV</a>
+    </div>
+    <div class="chartgrid">
+      <div class="chartbox"><h3>本周期处理合计对比（${esc(EMP.current_label)}）</h3>${empBarChart(rows)}</div>
+      <div class="chartbox"><h3>处理量趋势（新建+完成+节点更新）</h3>${empLineChart(rows,EMP.periods)}</div>
+    </div>
+    <div class="empwrap"><table class="emptable"><thead><tr>${head}</tr></thead>
+    <tbody>${body||'<tr><td colspan="10"><div class="empty">暂无员工数据</div></td></tr>'}</tbody></table></div>
+    <p class="muted">口径：${esc(EMP.notes)}点员工名下钻看其事项，点表头排序。</p>`;
+}
 async function load(){DATA=await api("/api/items");
   const u=DATA.user;
-  $("userChip").textContent=u?`${u.name}（${u.role==="admin"?"管理员":"员工"}）`:"";
-  $("importBtn").style.display=u&&u.role==="admin"?"":"none";$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false)}
+  applyRoleUI(u);$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false)}
   const keep=(id,opts,all)=>{const v=$(id).value;$(id).innerHTML=`<option value="">${all}</option>`+opts.map(c=>`<option>${esc(c)}</option>`).join("");$(id).value=[...$(id).options].some(o=>o.value===v)?v:""};
   keep("fcat",DATA.categories,"全部分类");keep("fconf",DATA.confidences,"全部置信状态");
   render();refreshTransferDot()}
@@ -674,7 +777,7 @@ function render(){
     <td class="nowrap">${i.force_end==="结束"?'<span class="pill done">结束</span>':""}</td>
     <td title="${esc(i.note)}">${cl(i.note)}</td></tr>`;
   $("tbody").innerHTML=active.map(tr).join("")+(showAll?ended.map(tr).join(""):"")
-    ||'<tr><td colspan="15"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建、导入 Excel 台账，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
+    ||'<tr><td colspan="15"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
   renderBulkbar(rows);
   $("foldbar").innerHTML=ended.length?`<span>已完成 ${ended.length} 条${showAll?"（已展开，事项列标绿）":"（已折叠）"}</span>`
     +(state==="ended"?"":`<button onclick="showEnded=!showEnded;render()">${showAll?"收起已完成":"展开已完成"}</button>`):"";
@@ -771,7 +874,7 @@ function renderBulkbar(rows){
     <input type="text" id="trReason" placeholder="转移理由（可选）">
     <button class="primary" onclick="submitTransfer()">${admin?"直接转移":"发起转移申请"}</button>
     <button onclick="selectedIds.clear();render()">取消选择</button>
-    <span class="muted">${admin?"管理员转移即时生效并记历史":"申请需管理员审批，通过后负责人变更"}</span>`;
+    <span class="muted">${admin?"管理员转移即时生效并记历史":"提交后处理中，通过后负责人变更"}</span>`;
 }
 async function submitTransfer(ids){
   const list=ids&&ids.length?ids:[...selectedIds];
@@ -784,7 +887,7 @@ async function submitTransfer(ids){
     body:JSON.stringify({item_ids:list,to_owner:to,reason})});
     selectedIds.clear();await load();refreshTransferDot();
     toast(r.direct?`已转移 ${r.created.length} 条给 ${to}`
-      :`已提交 ${r.created.length} 条转移申请，待管理员审批`
+      :`已提交 ${r.created.length} 条转移申请，处理中`
       +(r.skipped.length?`（跳过 ${r.skipped.length} 条）`:""));
   }catch(e){showError("转移失败："+e.message)}
 }
@@ -796,7 +899,11 @@ async function refreshTransferDot(){
     $("trDot").style.display=(mine||n.unread)?"block":"none";
   }catch(e){}
 }
-const TR_STATUS={pending:"待审批",approved:"已通过",rejected:"已驳回",withdrawn:"已撤回"};
+const TR_STATUS={pending:"处理中",approved:"已通过",rejected:"未通过",withdrawn:"已撤回"};
+const neutralText=t=>isAdmin()?String(t??""):String(t??"")
+  .replace(/管理员已把/g,"已把").replace(/待管理员审批/g,"处理中")
+  .replace(/审批人/g,"处理人").replace(/审批意见/g,"处理意见")
+  .replace(/已审批通过/g,"已通过").replace(/管理员/g,"");
 async function openTransfers(){
   openModal("transferModal");
   const admin=DATA.user&&DATA.user.role==="admin";
@@ -808,7 +915,7 @@ async function openTransfers(){
       <b>${esc(x.item_id)} ${esc(x.title)}</b>
       <span class="muted">${esc(x.from_owner)} → ${esc(x.to_owner)} · 申请人 ${esc(x.applicant)} · ${esc(x.created)}</span>
       ${x.reason?`<br><span class="muted">理由：${esc(x.reason)}</span>`:""}
-      ${x.opinion?`<br><span class="muted">审批意见：${esc(x.opinion)}（${esc(x.approver)} ${esc(x.decided)}）</span>`:""}
+      ${x.opinion?`<br><span class="muted">${admin?"审批意见":"处理意见"}：${esc(x.opinion)}（${esc(x.approver)} ${esc(x.decided)}）</span>`:""}
       </span>
       ${x.status==="pending"&&admin?`<button class="primary" onclick="decideTransfer(${x.id},true)">通过</button>
         <button onclick="decideTransfer(${x.id},false)">驳回</button>`:""}
@@ -816,14 +923,14 @@ async function openTransfers(){
         ?`<button onclick="withdrawTransfer(${x.id})">撤回</button>`:""}
       </div>`;
     $("transferBody").innerHTML=
-      `<h3>${admin?"待审批转移":"我的转移申请"}（${pend.length}）</h3>`
-      +(pend.length?pend.map(row).join(""):'<p class="muted">暂无待审批申请。勾选表格事项即可发起转移。</p>')
+      `<h3>${admin?"待审批转移":"处理中"}（${pend.length}）</h3>`
+      +(pend.length?pend.map(row).join(""):`<p class="muted">暂无${admin?"待审批申请":"处理中的申请"}。勾选表格事项即可发起转移。</p>`)
       +`<h3>转移记录</h3>`
       +(t.transfers.filter(x=>x.status!=="pending").slice(0,30).map(row).join("")
         ||'<p class="muted">暂无记录。</p>')
       +`<h3>通知${n.unread?`（${n.unread} 条未读）`:""}</h3>`
       +(n.notifications.length?n.notifications.map(x=>
-        `<div class="rowline"><span style="${x.is_read?"":"font-weight:600"}">${esc(x.text)}
+        `<div class="rowline"><span style="${x.is_read?"":"font-weight:600"}">${esc(neutralText(x.text))}
          <span class="muted">${esc(x.created)}</span></span></div>`).join("")
         :'<p class="muted">暂无通知。</p>')
       +(n.unread?'<button class="primary" onclick="markNotifsRead()">全部标为已读</button>':"");
@@ -922,15 +1029,15 @@ async function openSettings(){
         <button class="primary" onclick="checkUpdateUI(true)">检查更新</button></div>
         <p class="muted">有新版时顶部「检查更新」出现红点，点它确认后自动下载、备份、覆盖并重启，页面自动刷新即新版；数据、API key、账号、截图全保留。</p>`;
   }else{
-    subjectsHtml=`<h3>主体</h3><p class="muted">你可见主体：${esc(DATA.subjects.join("、")||"无")}。主体增删改由管理员操作。</p>`;
+    subjectsHtml=`<h3>主体</h3><p class="muted">你可见主体：${esc(DATA.subjects.join("、")||"无")}。</p>`;
   }
   $("settingsBody").innerHTML=usersHtml+subjectsHtml
     +`<h3>修改我的密码</h3><div class="setrow">
       <input type="password" id="oldPass" placeholder="原密码" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">
       <input type="password" id="newPass" placeholder="新密码（至少4位）" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px">
       <button onclick="changeMyPass()">修改密码</button></div>
-      <p class="muted">边界：本地账号防误看误改，不是强安全；数据文件在本机，员工在自己电脑用同一工具时账号各自本地，汇总走导出合并。</p>`;
-  fillUpdateUrl();fillBackups();
+      ${admin?'<p class="muted">边界：本地账号防误看误改，不是强安全；数据文件在本机，员工在自己电脑用同一工具时账号各自本地，汇总走导出合并。</p>':""}`;
+  if(admin){fillUpdateUrl();fillBackups()}
 }
 
 async function fillBackups(){
@@ -1044,6 +1151,7 @@ async function applyUpdateUI(){
 let INBOX={pending:[],done_count:0,ocr_available:false};
 async function openInbox(){openModal("inboxModal");await loadInbox();await loadAiConfig()}
 async function loadAiConfig(){
+  if(!$("aiModel"))return;
   try{const c=await api("/api/ai/config");
     $("aiModel").value=c.model;$("aiBase").value=c.base_url;
     $("aiCfgState").textContent=c.configured?`（已配置 key …${c.key_tail}）`:"（未配置 key）";
@@ -1159,8 +1267,8 @@ async function showHistory(){
   const {history}=await api("/api/history");
   $("infoTitle").textContent=`历史记录（${history.length} 条，只追加）`;
   $("infoBody").innerHTML=history.map(h=>`<div class="rowline"><span>
-    <b>${esc(h.time)}</b> <span class="pill">${esc(h.item_id)}</span> ${esc(h.node_change)}<br>
-    <span class="muted">${esc(h.evidence)} · ${esc(h.operator)} · ${esc(h.source_group)}</span></span></div>`).join("")
+    <b>${esc(h.time)}</b> <span class="pill">${esc(h.item_id)}</span> ${esc(neutralText(h.node_change))}<br>
+    <span class="muted">${esc(neutralText(h.evidence))} · ${esc(h.operator)} · ${esc(h.source_group)}</span></span></div>`).join("")
     ||'<p class="muted">暂无历史。</p>';
   openModal("infoModal");
 }
