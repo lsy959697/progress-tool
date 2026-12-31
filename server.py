@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 DB_PATH = Path(os.environ.get("LEDGER_DB", BASE / "ledger.db"))
@@ -262,7 +262,7 @@ RULES = [
     "编号一致优先：回复文件编号不同，不更新当前行。",
     "强制结束只有留空=在办、「结束」=完结；完成=结束=事项列标绿=折叠收起=不再催办，唯一判定源本列，禁止手工涂色。",
     "新行置信状态一律「待确认」，用户确认才改「已确认」；拿不准标「待分类」并说明疑问。",
-    "备注放附件名/单号/补充；银行账号、税号、身份证号不写入、不复述。",
+    "备注（表格最后一列）放微信截图识别原文（依据原话摘录），附件名/单号可附后；已有备注不覆盖、新原文追加；银行账号、税号、身份证号不写入、不复述。",
     "一条消息含多个可独立推进的子事项时按子事项拆行（判据：能否各自完结、是否等不同的人），拆分在历史记录留痕。",
     "历史记录只追加不改旧行；每次节点变更自动追加。",
     "不允许未经允许更改规则、表结构、格式；规则变更须用户批准。",
@@ -865,6 +865,16 @@ def match_item(c, rec):
     return rows[0] if rows else None
 
 
+def merge_note(existing, incoming, evidence):
+    """备注=截图识别原文：已有备注不覆盖，新备注/依据原话未包含才追加。"""
+    parts = []
+    for x in (existing, incoming, evidence):
+        x = str(x or "").strip()
+        if x and not any(x in p for p in parts):
+            parts.append(x)
+    return "；".join(parts)
+
+
 def preview_proposals(proposals, user=None):
     out = []
     with db() as c:
@@ -872,6 +882,8 @@ def preview_proposals(proposals, user=None):
             rec = normalize_input(p)
             action = str(p.get("action", "")).strip().lower()
             hit = match_item(c, rec)
+            rec["note"] = merge_note(hit["note"] if hit else "",
+                                     rec.get("note", ""), rec.get("evidence", ""))
             kind = "update" if hit else "create"
             warn = ""
             if action == "update" and not hit:
@@ -902,6 +914,8 @@ def apply_proposals(proposals, selected, user=None):
             if hit and user is not None and not can_edit(dict(hit), user):
                 skipped += 1
                 continue
+            rec["note"] = merge_note(hit["note"] if hit else "",
+                                     rec.get("note", ""), rec.get("evidence", ""))
             if hit:
                 old_node = hit["node"] or ""
                 changes = {f: v for f, v in rec.items() if v != ""}
@@ -949,8 +963,6 @@ def validate(user=None):
             issues.append({"type": "分类不在字典", "item": label, "detail": it["category"]})
         if it["confidence"] and it["confidence"] not in CONFIDENCES:
             issues.append({"type": "置信不在字典", "item": label, "detail": it["confidence"]})
-        if it["ended"] and it["next_step"].strip() not in ("", "无"):
-            issues.append({"type": "结束行下一步非空", "item": label, "detail": it["next_step"]})
         if it["shot_time"] and days_passed(it["shot_time"]) is None:
             issues.append({"type": "截图时间为文本/不可解析", "item": label, "detail": it["shot_time"]})
         key = (it["item_id"], it["title"])
@@ -1053,13 +1065,12 @@ def build_task(names, text=""):
         "- 分类：只能取 " + "、".join(CATEGORIES),
         "- 当前节点：最新状态一句话",
         "- 等谁：以群消息实际点名的人为准；球在我方填「我方」",
-        "- 下一步：下一步动作",
         "- 截图时间：消息日期时间，格式 2026-12-31 09:30",
         "- 强制结束：完结填「结束」，未完结填 \"\"（空字符串）",
         "- 负责人、来源群",
         "- 置信状态：新行一律「待确认」；拿不准标「待分类」并在备注说明疑问，不要猜",
         "- 依据原话：谁说的+时间+原话摘录（200 字内）",
-        "- 备注：附件名/单号/补充",
+        "- 备注：填微信截图识别原文（与依据原话同一摘录，200 字内）；附件名/单号可附在原文后",
         "",
         "判定口径：",
         "1. 分类按实际动作判，不按文件类型；劳务与会务分行；同笔到款+开票合并一行，分类「到款开票」。",
@@ -1070,7 +1081,7 @@ def build_task(names, text=""):
         "6. 银行账号、税号、身份证号不写入提案、不复述。",
         "7. 只读截图内容，不发消息、不点红包转账、不下载文件；我方消息在右、对接方在左。",
         "",
-        '输出示例：[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"已到款（回单已发），开票已催","等谁":"李老师","下一步":"开账后开具发票","截图时间":"2026-12-31 09:30","强制结束":"","负责人":"lsy","来源群":"中卫项目对接","置信状态":"待确认","依据原话":"我方 09:30「1899项目到款，请帮处理」","备注":""}]',
+        '输出示例：[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"已到款（回单已发），开票已催","等谁":"李老师","截图时间":"2026-12-31 09:30","强制结束":"","负责人":"lsy","来源群":"中卫项目对接","置信状态":"待确认","依据原话":"我方 09:30「1899项目到款，请帮处理」","备注":"我方 09:30「1899项目到款，请帮处理」"}]',
     ]
     return {"task": "\n".join(lines), "paths": paths}
 
@@ -1159,13 +1170,12 @@ def ai_system_prompt(user=None):
         "- 分类：只能取 " + "、".join(CATEGORIES),
         "- 当前节点：最新状态一句话",
         "- 等谁：以群消息实际点名的人为准；球在我方填「我方」",
-        "- 下一步：下一步动作；已完结填「无」",
         "- 截图时间：消息日期时间，格式 2026-12-31 09:30；看不清日期用今天日期",
         "- 强制结束：完结填「结束」，未完结填 \"\"（空字符串）",
         "- 负责人、来源群",
         "- 置信状态：新行一律「待确认」；拿不准标「待分类」并在备注说明疑问，不要猜",
         "- 依据原话：谁说的+时间+原话摘录（200 字内）",
-        "- 备注：附件名/单号/补充",
+        "- 备注：填微信截图识别原文（与依据原话同一摘录，200 字内）；附件名/单号可附在原文后",
         "",
         "判定口径：",
         "1. 分类按实际动作判，不按文件类型；劳务与会务分行；同笔到款+开票合并一行，分类「到款开票」。",

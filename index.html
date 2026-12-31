@@ -183,10 +183,10 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
   </div>
   <div class="chips" id="chips"></div>
   <div class="tablewrap"><table><colgroup>
-    <col style="width:76px"><col style="width:72px"><col style="width:240px"><col style="width:84px">
-    <col style="width:300px"><col style="width:110px"><col style="width:200px"><col style="width:104px">
+    <col style="width:76px"><col style="width:72px"><col style="width:84px"><col style="width:240px">
+    <col style="width:300px"><col style="width:110px"><col style="width:104px">
     <col style="width:64px"><col style="width:84px"><col style="width:110px"><col style="width:80px">
-    <col style="width:120px"><col style="width:76px"><col style="width:180px"></colgroup>
+    <col style="width:120px"><col style="width:76px"><col style="width:220px"></colgroup>
     <thead><tr id="thead"></tr></thead>
     <tbody id="tbody"></tbody>
   </table>
@@ -199,7 +199,7 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 <div class="modal" id="proposalModal"><div class="sheet">
   <h2>导入 Marvis 提案</h2>
   <p class="muted">粘贴提案 JSON（数组），或上传 .json 文件。先预览匹配，再勾选落账；落账前自动备份数据库。</p>
-  <textarea id="proposalText" placeholder='[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"…","等谁":"…","下一步":"…","截图时间":"2026-12-31","置信状态":"待确认","依据原话":"…"}]'></textarea>
+  <textarea id="proposalText" placeholder='[{"action":"update","事项ID":"1899","主体":"中卫","事项":"到款发票","分类":"到款开票","当前节点":"…","等谁":"…","截图时间":"2026-12-31","置信状态":"待确认","依据原话":"…"}]'></textarea>
   <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap">
     <button onclick="document.getElementById('proposalFile').click()">上传 JSON 文件</button>
     <input type="file" id="proposalFile" accept=".json,.txt" hidden onchange="loadProposalFile(this)">
@@ -302,11 +302,10 @@ let subjectTab="", showEnded=false, proposals=[];
 const COLS=[
  {f:"item_id",label:"事项ID",type:"text",sort:1},
  {f:"subject",label:"主体",type:"enum",sort:1},
- {f:"title",label:"事项",type:"text",sort:1},
  {f:"category",label:"分类",type:"enum",sort:1},
+ {f:"title",label:"事项",type:"text",sort:1},
  {f:"node",label:"当前节点",type:"enum",sort:1},
  {f:"waiting",label:"等谁",type:"text",sort:1},
- {f:"next_step",label:"下一步",type:"text"},
  {f:"shot_time",label:"截图时间",type:"date",sort:1},
  {f:"days",label:"已过天数",type:"days",sort:1},
  {f:"confidence",label:"置信",type:"enum",sort:1},
@@ -533,11 +532,10 @@ function render(){
   const tr=i=>`<tr class="${i.ended?"ended":""} ${!i.ended&&i.days>=7?"stale7":!i.ended&&i.days>=3?"stale3":""}"
     onclick="openDrawer(${i.id})"><td class="nowrap" title="${esc(i.item_id)}">${esc(i.item_id)}</td>
     <td class="nowrap" title="${esc(i.subject)}">${esc(i.subject)}</td>
-    <td class="title" title="${esc(i.title)}">${cl(i.title)}</td>
     <td class="nowrap" title="${esc(i.category)}">${esc(i.category)}</td>
+    <td class="title" title="${esc(i.title)}">${cl(i.title)}</td>
     <td title="${esc(i.node)}">${cl(i.node)}</td>
     <td title="${esc(i.waiting)}">${cl(i.waiting)}</td>
-    <td title="${esc(i.next_step)}">${cl(i.next_step)}</td>
     <td class="nowrap" title="${esc(i.shot_time)}">${esc(i.shot_time)}</td>
     <td class="days nowrap">${i.days??""}</td>
     <td class="nowrap"><span class="pill ${i.confidence!=="已确认"?"pending":""}">${esc(i.confidence)}</span></td>
@@ -547,14 +545,14 @@ function render(){
     <td class="nowrap">${i.force_end==="结束"?'<span class="pill done">结束</span>':""}</td>
     <td title="${esc(i.note)}">${cl(i.note)}</td></tr>`;
   $("tbody").innerHTML=active.map(tr).join("")+(showAll?ended.map(tr).join(""):"")
-    ||'<tr><td colspan="15"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建、导入 Excel 台账，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
+    ||'<tr><td colspan="14"><div class="empty">暂无符合条件的事项<br><span class="muted">可新建、导入 Excel 台账，或点「数据引入」放截图识别；若已筛选，点「清除全部筛选」恢复。</span></div></td></tr>';
   $("foldbar").innerHTML=ended.length?`<span>已完成 ${ended.length} 条${showAll?"（已展开，事项列标绿）":"（已折叠）"}</span>`
     +(state==="ended"?"":`<button onclick="showEnded=!showEnded;render()">${showAll?"收起已完成":"展开已完成"}</button>`):"";
 }
-const FIELDS=[["item_id","事项ID"],["subject","主体"],["title","事项"],["category","分类"],
-["node","当前节点","area"],["waiting","等谁"],["next_step","下一步","area"],["shot_time","截图时间"],
+const FIELDS=[["item_id","事项ID"],["subject","主体"],["category","分类"],["title","事项"],
+["node","当前节点","area"],["waiting","等谁"],["shot_time","截图时间"],
 ["owner","负责人"],["source_group","来源群"],["confidence","置信状态"],
-["evidence","依据原话","area"],["note","备注","area"]];
+["evidence","依据原话","area"],["note","备注（截图识别原文）","area"]];
 function openDrawer(id){
   const it=id?DATA.items.find(i=>i.id===id)
     :{confidence:"待确认",force_end:"",owner:DATA.user?DATA.user.name:"",
@@ -917,7 +915,7 @@ async function showValidate(){
       <span class="muted">${esc(i.confidence)} · 等 ${esc(i.waiting)}</span></span></div>`)
     +sec("停滞 3 天+（在办）",v.stale,i=>`<div class="rowline"><span><b>${esc(i.item)}</b>
       <span class="${i.days>=7?"err":"warn"}">${i.days} 天</span>
-      <span class="muted">等 ${esc(i.waiting)} · ${esc(i.next_step)}</span></span></div>`);
+      <span class="muted">等 ${esc(i.waiting)}</span></span></div>`);
   openModal("infoModal");
 }
 document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{

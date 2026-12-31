@@ -313,6 +313,33 @@ def t_auto_backup():
     assert bc and bc[0]["status"] == "pass", bc
     return f"导入触发+立即+短间隔线程+轮转保留{len(names)}份+恢复回滚{n0}行一致+自检通过"
 
+def t_columns_and_note():
+    import re as _re
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    cols = _re.findall(r'\{f:"(\w+)",label:"([^"]+)"', html.split("const COLS=[")[1].split("];")[0])
+    labels = [x[1] for x in cols]
+    assert labels[:6] == ["事项ID", "主体", "分类", "事项", "当前节点", "等谁"], labels
+    assert "下一步" not in labels and labels[-1] == "备注", labels
+    assert "next_step" not in html, "表格/抽屉仍有下一步"
+    # AI mock 提案：依据原话自动进备注；更新已有备注不覆盖、新原文追加
+    server.apply_proposals([{"action": "create", "事项ID": "9004", "主体": "中卫",
+        "事项": "备注原文示例", "分类": "临时工作", "当前节点": "已识别",
+        "依据原话": "对接方 10:00「原文摘录示例」", "备注": ""}], None)
+    server.apply_proposals([{"action": "update", "事项ID": "9004", "主体": "中卫",
+        "事项": "备注原文示例", "分类": "临时工作", "当前节点": "已推进",
+        "依据原话": "对接方 11:00「第二段原文」", "备注": ""}], None)
+    with server.db() as c:
+        row = c.execute("SELECT note,evidence FROM items WHERE item_id='9004'").fetchone()
+    assert "原文摘录示例" in row["note"] and "第二段原文" in row["note"], dict(row)
+    assert row["evidence"] == "对接方 11:00「第二段原文」", dict(row)
+    # 导出仍原 16 列
+    out = tmp / "export16.xlsx"; server.export_excel(out)
+    import openpyxl
+    ws = openpyxl.load_workbook(out)["事项台账"]
+    header = [c.value for c in ws[1]]
+    assert len(header) == 16 and header == server.COLUMNS, header
+    return "列序分类在事项前/无下一步/备注末列/AI原文进备注追加不覆盖/导出16列"
+
 
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
@@ -326,6 +353,7 @@ def main():
     check("诊断脱敏", t_diagnostics_redacted)
     check("HTTP 账号权限/主体/保存全字段", t_http_save_all_fields)
     check("每小时自动备份/轮转/恢复", t_auto_backup)
+    check("列序/无下一步/备注原文", t_columns_and_note)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")
