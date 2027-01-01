@@ -1,1 +1,5 @@
-{"version": "1.8.16", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "首页三卡一排：数据统计、月历、快递查询等高对齐，统一苹果设计语言卡片材质与胶囊控件，中屏统计全宽+月历快递并排、窄屏堆叠"}
+{
+  "version": "1.8.17",
+  "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
+  "notes": "顶栏一排整理（更多/用户菜单）；三卡宽度可拖拽调整并按账号保存，双击恢复默认"
+}

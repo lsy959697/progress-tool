@@ -11,7 +11,7 @@
 background:var(--bg);color:var(--text)}
 /* 顶栏固定在页面顶端（文档流内静态栏），不悬浮、不遮挡下方内容 */
 .toolbar{position:static;margin:0 auto;max-width:1480px;padding:12px 16px;
-display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-radius:0 0 28px 28px;
+display:flex;gap:10px;align-items:center;flex-wrap:nowrap;border-radius:0 0 28px 28px;
 background:var(--card);border:1px solid var(--line);border-top:none;
 box-shadow:0 1px 0 var(--line)}
 .toolbar h1{font-size:19px;margin:0 6px 0 4px;letter-spacing:.02em}
@@ -23,15 +23,36 @@ button:active,.btn:active{transform:scale(.97)}
 button:disabled{opacity:.45;cursor:default;transform:none}
 button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .toolbar button{white-space:nowrap}
+.tbgroup{display:flex;gap:8px;align-items:center;flex:none}
+.menuwrap{position:relative;flex:none}
+.menu{position:absolute;top:calc(100% + 8px);right:0;min-width:216px;z-index:65;display:none;padding:6px;
+border-radius:20px;background:color-mix(in srgb,var(--card) 88%,transparent);
+backdrop-filter:blur(26px) saturate(1.8);-webkit-backdrop-filter:blur(26px) saturate(1.8);
+border:1px solid color-mix(in srgb,var(--line) 70%,transparent);box-shadow:0 20px 52px rgba(0,0,0,.24)}
+.menu.open{display:block}
+.menu button,.menu a.btn{display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;
+border-radius:12px;padding:9px 12px;font-size:14px;text-align:left;color:var(--text)}
+.menu button:hover,.menu a.btn:hover{background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent)}
+.menu .sep{height:1px;background:color-mix(in srgb,var(--line) 80%,transparent);margin:5px 10px}
+.menu .ver{padding:6px 12px 4px;color:var(--muted);font-size:12px}
+.menu .updwrap{display:block}
+.menu .upddot{top:8px;right:12px}
+.menudot{display:none;position:absolute;top:1px;right:1px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+#userChipBtn{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{color:#fff;opacity:.9}
 main{max-width:1480px;margin:0 auto;padding:4px 16px 60px}
 /* 顶部三卡一排：数据统计 / 月历 / 快递查询，等高对齐（内容层不透明，玻璃只在悬浮层） */
-.dash{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,.92fr) minmax(300px,.92fr);
-gap:14px;margin:14px 0;align-items:stretch}
+.dash{display:grid;grid-template-columns:minmax(0,var(--dw1,1.45fr)) 10px minmax(0,var(--dw2,.92fr)) 10px minmax(0,var(--dw3,.92fr));
+gap:4px;margin:14px 0;align-items:stretch}
+.splitter{cursor:col-resize;border-radius:99px;position:relative;touch-action:none}
+.splitter::after{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+width:4px;height:44px;border-radius:99px;background:color-mix(in srgb,var(--line) 90%,transparent)}
+.splitter:hover::after,.splitter.dragging::after{background:var(--accent)}
+body.dash-dragging{cursor:col-resize;user-select:none}
 .panel{background:var(--card);border:1px solid color-mix(in srgb,var(--line) 80%,transparent);
 border-radius:28px;padding:20px;display:flex;flex-direction:column;min-width:0;height:100%;
-box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.05)}
+box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.05);container-type:inline-size}
 .cardhead{display:flex;align-items:baseline;gap:8px;margin-bottom:14px}
 .cardhead h3{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em}
 .cardhead .sub{margin-left:auto;color:var(--muted);font-size:13px}
@@ -181,12 +202,13 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 .setrow input[type=text]{border-radius:10px;padding:6px 10px}
 .subchecks{display:flex;gap:6px;flex-wrap:wrap}
 .subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
-@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr}#statsPanel{grid-column:1/-1}}
+@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px}.splitter{display:none}#statsPanel{grid-column:1/-1}}
 @media(max-width:760px){.dash{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}}
 @media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
 @media(max-width:760px){
- .toolbar{margin:0;border-radius:0 0 24px 24px;padding:10px 12px}
- .toolbar h1{font-size:17px;width:100%}
+ .toolbar{margin:0;border-radius:0 0 24px 24px;padding:10px 12px;overflow-x:auto;scrollbar-width:none}
+ .toolbar::-webkit-scrollbar{display:none}
+ .toolbar h1{font-size:17px}
  main{padding:2px 10px 48px}
  .kpis{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}
  .kpi b{font-size:23px}
@@ -269,32 +291,70 @@ width:100%;border-radius:12px;padding:9px 13px}
 .remitems label:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .dayitems{display:grid;gap:6px;margin:8px 0}
 .dayitems button{text-align:left;border-radius:12px;padding:8px 12px}
+
+/* 三卡拖拽调宽时卡内实时自适应：按卡宽缩放换行，不重叠不溢出 */
+@container (max-width:560px){
+ .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .kpi b{font-size:23px}
+ .dist.big .drow{grid-template-columns:minmax(64px,auto) 1fr 34px;gap:9px;font-size:14px}
+}
+@container (max-width:420px){
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .kpi{padding:10px 11px}.kpi b{font-size:21px}.kpi span{white-space:normal}
+ .dist.big .drow{grid-template-columns:minmax(58px,auto) 1fr 30px;gap:7px;font-size:13.5px;padding:6px 6px}
+ .cardhead h3,.exhead h3,.calhead .ym{font-size:15.5px}
+ .monthline .pill{font-size:12px;padding:3px 10px}
+}
+@container (max-width:330px){
+ .calday{font-size:13px;padding:5px 0 8px;border-radius:10px}
+ .calhead button{padding:3px 9px;font-size:14px}
+ .calclock{font-size:12px}
+ .calfoot button{padding:3px 9px;font-size:12px}
+ .exrow{grid-template-columns:minmax(0,1fr)}
+ .exrow button{padding:10px 0}
+ .exform input,.exform select{padding:10px 13px;font-size:14px}
+ .exstatus{font-size:19px}
+}
+.kpi span{overflow:hidden;text-overflow:ellipsis;display:block}
 </style></head><body>
 <div class="toolbar">
   <h1>项目台账</h1>
-  <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
-  <button class="primary" onclick="openInbox()">数据引入</button>
-  <button onclick="focusExpress()">快递查询</button>
-  <button onclick="openGuide()">首次使用指南</button>
-  <button id="importBtn" data-admin-only onclick="document.getElementById('excelFile').click()">导入 Excel 台账</button>
-  <input type="file" id="excelFile" data-admin-only accept=".xlsx" hidden onchange="importExcel(this)">
-  <a class="btn" href="/api/export-excel">导出 Excel</a>
+  <div class="tbgroup">
+    <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
+    <button class="primary" onclick="openInbox()">数据引入</button>
+    <button onclick="focusExpress()">快递查询</button>
+  </div>
   <div class="spacer"></div>
-  <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">🔔 通知<span class="bellbadge"></span></button></span>
-  <span class="muted" id="userChip"></span>
-  <button id="settingsBtn" onclick="openSettings()">设置</button>
-  <button id="empStatsBtn" data-admin-only onclick="openEmpStats()">员工统计</button>
-  <button onclick="logout()">退出登录</button>
-  <span class="updwrap"><button id="transferBtn" onclick="openTransfers()">我的转移</button><span class="upddot" id="trDot"></span></span>
-  <button onclick="showHistory()">历史记录</button>
-  <button onclick="showValidate()">校验报告</button>
-  <span class="updwrap" data-admin-only><button id="updateBtn" onclick="checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
-  <span class="muted" id="verTop"></span>
-  <button onclick="showSelfcheck()">自检</button>
+  <div class="tbgroup">
+    <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">🔔 通知<span class="bellbadge"></span></button></span>
+    <span class="updwrap"><button id="transferBtn" onclick="openTransfers()">我的转移</button><span class="upddot" id="trDot"></span></span>
+    <span class="menuwrap"><button id="moreBtn" onclick="toggleMenu('moreMenu',event)">更多 ▾<span class="menudot" id="moreDot"></span></button>
+      <div class="menu" id="moreMenu">
+        <button onclick="closeMenus();openGuide()">首次使用指南</button>
+        <button id="importBtn" data-admin-only onclick="closeMenus();document.getElementById('excelFile').click()">导入 Excel 台账</button>
+        <a class="btn" href="/api/export-excel" onclick="closeMenus()">导出 Excel</a>
+        <button id="empStatsBtn" data-admin-only onclick="closeMenus();openEmpStats()">员工统计</button>
+        <div class="sep"></div>
+        <button onclick="closeMenus();showHistory()">历史记录</button>
+        <button onclick="closeMenus();showValidate()">校验报告</button>
+        <button onclick="closeMenus();showSelfcheck()">自检</button>
+        <span class="updwrap" data-admin-only><button id="updateBtn" onclick="closeMenus();checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
+        <div class="sep"></div>
+        <div class="ver">版本 <span id="verTop"></span> · 拖三卡间分隔条调宽，双击恢复</div>
+      </div></span>
+    <span class="menuwrap"><button id="userChipBtn" onclick="toggleMenu('userMenu',event)"><span id="userChip"></span> ▾</button>
+      <div class="menu" id="userMenu">
+        <button id="settingsBtn" onclick="closeMenus();openSettings()">设置</button>
+        <button onclick="closeMenus();logout()">退出登录</button>
+      </div></span>
+  </div>
+  <input type="file" id="excelFile" data-admin-only accept=".xlsx" hidden onchange="importExcel(this)">
 </div>
 <main>
-  <div class="dash"><div class="panel" id="statsPanel"></div>
+  <div class="dash" id="dash"><div class="panel" id="statsPanel"></div>
+  <div class="splitter" data-split="0" title="拖动调整宽度，双击恢复默认"></div>
   <div class="panel" id="calPanel"></div>
+  <div class="splitter" data-split="1" title="拖动调整宽度，双击恢复默认"></div>
   <div class="panel excard" id="expressPanel">
     <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span></div>
     <div class="exform">
@@ -739,6 +799,7 @@ function applyRoleUI(u){
   if($("settingsTitle"))$("settingsTitle").textContent=admin?"账号与主体设置":"我的账号";
   if($("transferTitle"))$("transferTitle").textContent=admin?"事项转移与通知":"我的转移与通知";
   if(u&&!admin)document.querySelectorAll("[data-admin-only]").forEach(el=>el.remove());
+  restoreDashWidths();initDashDrag();
 }
 /* ---- 管理员：员工统计 ---- */
 let empPeriod="week",empOffset=0,empSort={f:"processed",dir:-1},EMP=null;
@@ -1269,12 +1330,55 @@ async function changeMyPass(){
     $("oldPass").value=$("newPass").value="";toast("密码已修改")}
   catch(e){showError(e.message)}}
 
+/* ---- 顶栏菜单（一排：主操作突出，次要收进更多/用户菜单） ---- */
+function toggleMenu(id,ev){ev.stopPropagation();const m=$(id),open=m.classList.contains("open");
+  closeMenus();if(!open)m.classList.add("open")}
+function closeMenus(){document.querySelectorAll(".menu.open").forEach(m=>m.classList.remove("open"))}
+document.addEventListener("click",e=>{if(!e.target.closest(".menuwrap"))closeMenus()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenus()});
+
+/* ---- 三卡宽度拖拽（宽屏；按账号存 localStorage，双击恢复默认） ---- */
+const DASH_DEFAULT=[1.45,.92,.92],DASH_MIN=[380,280,280];
+const dashKey=()=>"ledger-dash-widths-"+((DATA.user&&DATA.user.name)||"guest");
+function applyDashWidths(fr){
+  const dash=$("dash");if(!dash)return;
+  fr.forEach((v,i)=>dash.style.setProperty("--dw"+(i+1),v+"fr"))}
+function restoreDashWidths(){
+  try{const fr=JSON.parse(localStorage.getItem(dashKey())||"null");
+    if(Array.isArray(fr)&&fr.length===3&&fr.every(v=>v>0.2&&v<6)){applyDashWidths(fr);return}}catch(e){}
+  applyDashWidths(DASH_DEFAULT)}
+function initDashDrag(){
+  const dash=$("dash");if(!dash||dash._dragInit)return;dash._dragInit=1;
+  dash.querySelectorAll(".splitter").forEach(sp=>{
+    sp.addEventListener("dblclick",()=>{try{localStorage.removeItem(dashKey())}catch(e){}
+      applyDashWidths(DASH_DEFAULT);toast("三卡宽度已恢复默认")});
+    sp.addEventListener("pointerdown",ev=>{
+      if(window.innerWidth<=1180)return;  // 中窄屏自适应布局下禁用拖拽
+      ev.preventDefault();
+      const i=+sp.dataset.split,panels=[$("statsPanel"),$("calPanel"),$("expressPanel")];
+      const startX=ev.clientX,startW=panels.map(el=>el.getBoundingClientRect().width);
+      sp.classList.add("dragging");document.body.classList.add("dash-dragging");
+      const move=e=>{
+        let d=e.clientX-startX;
+        d=Math.max(DASH_MIN[i]-startW[i],Math.min(startW[i+1]-DASH_MIN[i+1],d));
+        const w=[...startW];w[i]+=d;w[i+1]-=d;
+        const total=w.reduce((a,b)=>a+b,0);
+        applyDashWidths(w.map(v=>+(v/total*3.29).toFixed(3)))};
+      const up=()=>{
+        document.removeEventListener("pointermove",move);
+        document.removeEventListener("pointerup",up);
+        sp.classList.remove("dragging");document.body.classList.remove("dash-dragging");
+        const w=panels.map(el=>el.getBoundingClientRect().width),total=w.reduce((a,b)=>a+b,0);
+        try{localStorage.setItem(dashKey(),JSON.stringify(w.map(v=>+(v/total*3.29).toFixed(3))))}catch(e){}};
+      document.addEventListener("pointermove",move);
+      document.addEventListener("pointerup",up)})})}
+
 /* ---- 工具内一键更新 ---- */
 let UPD=null;
 async function checkUpdateUI(manual){
   try{
     UPD=await api("/api/update/check");
-    $("updDot").style.display=UPD.has_update?"block":"none";
+    if($("updDot"))$("updDot").style.display=UPD.has_update?"block":"none";if($("moreDot"))$("moreDot").style.display=UPD.has_update?"block":"none";
     if(UPD.has_update){
       if(confirm("发现新版 v"+UPD.latest+"（当前 v"+UPD.current+"）"+(UPD.notes?"\n"+UPD.notes:"")+"\n\n点确定立即更新：自动备份后覆盖重启，页面自动刷新。数据、key、账号全保留。")){
         await applyUpdateUI();
