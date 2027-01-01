@@ -10,12 +10,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.11"
+VERSION = "1.8.12"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
 # app 本体可随便移动/覆盖更新，数据/备份/截图/config 都不动。
 DATA_DIR = Path(os.environ.get("LEDGER_DATA_DIR", Path.home() / ".progress-ledger"))
+# 程序也固定到 ~/.progress-ledger/app/ 运行：app 本体只作启动器。
+# macOS 隔离转位（AppTranslocation）时 app 包只读，工具内更新写不进包内；
+# 程序固定目录可写，更新只写这里，永不写 app 包。
+APP_HOME = Path(os.environ.get("LEDGER_APP_HOME", DATA_DIR / "app"))
+BUNDLE_ORIGIN = os.environ.get("LEDGER_BUNDLE_ORIGIN", "")
 DB_PATH = Path(os.environ.get("LEDGER_DB", DATA_DIR / "ledger.db"))
 FIXED_CONFIG_PATH = DATA_DIR / "config.json"
 LEGACY_CONFIG_PATH = BASE / "config.json"  # v1.8.4 及以前的位置，首次自动迁移
@@ -73,6 +78,81 @@ def fix_script_permissions(base=None):
         except OSError:
             failed.append(item.name)
     return fixed, failed
+
+
+def _in_app_bundle(path=None):
+    path = Path(path) if path else BASE
+    return any(part.endswith(".app") for part in path.parts) or "AppTranslocation" in str(path)
+
+
+def is_translocated():
+    return "AppTranslocation" in str(BASE) or "AppTranslocation" in BUNDLE_ORIGIN
+
+
+def update_target():
+    """更新写入目录：app 包/固定运行模式写固定目录，散文件开发模式写自身目录。"""
+    if BASE == APP_HOME or _in_app_bundle() or os.environ.get("LEDGER_FIXED_APP") == "1" \
+            or os.environ.get("LEDGER_BUNDLE") == "1":
+        return APP_HOME
+    return BASE
+
+
+def _program_version_in(directory):
+    try:
+        m = re.search(r'VERSION\s*=\s*"([0-9][^"]*)"',
+                      (Path(directory) / "server.py").read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def sync_program_to_fixed(src=None, dst=None):
+    """把 app 包内程序同步到固定目录；固定目录版本更新则不降级覆盖。返回是否同步。"""
+    src = Path(src) if src else BASE
+    dst = Path(dst) if dst else APP_HOME
+    if src.resolve() == dst.resolve():
+        return False
+    fixed_ver = _program_version_in(dst)
+    if fixed_ver and _ver_tuple(fixed_ver) > _ver_tuple(VERSION):
+        return False  # 固定目录已更新（工具内更新过），旧 app 只作启动器
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        if item.name in RUNTIME_SKIP or item.name == "__pycache__":
+            continue
+        if item.is_dir():
+            shutil.copytree(item, dst / item.name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copy2(item, dst / item.name)
+    fix_script_permissions(dst)
+    return True
+
+
+def ensure_fixed_app(argv=None):
+    """app 包启动时：程序同步到固定目录并从那里运行（转位只读也不影响更新）。
+    返回 True 表示已 exec 到固定目录（正常不返回）；非 app 形态直接返回 False。"""
+    if os.environ.get("LEDGER_FIXED_APP") == "1" or BASE == APP_HOME:
+        return False
+    if not (_in_app_bundle() or os.environ.get("LEDGER_BUNDLE") == "1"):
+        return False
+    try:
+        sync_program_to_fixed()
+    except Exception as e:
+        print(f"程序同步到固定目录失败（继续用 app 内程序运行，更新将写固定目录）：{e}", flush=True)
+    fixed_server = APP_HOME / "server.py"
+    if not fixed_server.exists():
+        return False
+    os.environ["LEDGER_FIXED_APP"] = "1"
+    os.environ["LEDGER_BUNDLE_ORIGIN"] = str(BASE)
+    args = [sys.executable, str(fixed_server)] + list((argv if argv is not None else sys.argv)[1:])
+    print(f"程序固定目录运行：{APP_HOME}（app 本体只作启动器）", flush=True)
+    if IS_WINDOWS:
+        subprocess.Popen(args, cwd=str(APP_HOME),
+                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                         close_fds=True)
+        os._exit(0)
+    os.execv(sys.executable, args)
+    return True
 
 
 def _legacy_candidates():
@@ -231,6 +311,11 @@ def run_selfcheck(port=None, network=True):
     checks = []
     checks.append(_check("工具版本", "pass",
                          f"v{VERSION} · {platform.system()} {platform.release()} · {platform.machine()}"))
+    if is_translocated():
+        checks.append(_check("app 隔离转位", "warn",
+                             "app 被 macOS 转位到只读位置运行；程序已固定到 "
+                             f"{APP_HOME} 运行与更新，不受影响",
+                             "建议把「进度台.app」拖到「应用程序」或桌面后再打开，避免每次转位。"))
     v = sys.version_info
     checks.append(_check("Python 版本", "pass" if v >= (3, 9) else "fail",
                          f"{v.major}.{v.minor}.{v.micro}（{sys.executable}）",
@@ -2196,11 +2281,14 @@ def _zip_program_files(data):
     return files, new_ver
 
 
-def _backup_program_files():
+def _backup_program_files(target=None):
+    target = Path(target) if target else update_target()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = BACKUP_DIR / f"update-{VERSION}-{stamp}"
     dest.mkdir(parents=True, exist_ok=True)
-    for item in BASE.iterdir():
+    if not target.exists():
+        return dest
+    for item in target.iterdir():
         if item.name in RUNTIME_SKIP:
             continue
         if item.is_dir():
@@ -2210,16 +2298,18 @@ def _backup_program_files():
     return dest
 
 
-def _restore_program_files(backup_dir):
+def _restore_program_files(backup_dir, target_dir=None):
+    target_dir = Path(target_dir) if target_dir else update_target()
+    target_dir.mkdir(parents=True, exist_ok=True)
     for item in backup_dir.iterdir():
-        target = BASE / item.name
+        target = target_dir / item.name
         if item.is_dir():
             if target.exists():
                 shutil.rmtree(target)
             shutil.copytree(item, target)
         else:
             shutil.copy2(item, target)
-    fix_script_permissions()  # 回滚后同样恢复脚本执行位
+    fix_script_permissions(target_dir)  # 回滚后同样恢复脚本执行位
 
 
 def normalize_script_newlines(rel, content):
@@ -2233,18 +2323,18 @@ def normalize_script_newlines(rel, content):
     return content
 
 
-def resign_app_bundle():
-    """Mac app 包内更新覆盖程序文件会破坏 ad-hoc 签名封印，更新/回滚后用系统
-    codesign 重新 ad-hoc 签名，否则下次双击可能报「已损坏」。非 app 形态跳过。"""
+def resign_app_bundle(target=None):
+    """更新写进 app 包时才需重签名；程序固定目录运行后更新不写 app 包，此处自动跳过。"""
     if sys.platform != "darwin":
         return
-    parts = BASE.parts
+    base = Path(target) if target else update_target()
+    parts = base.parts
     if len(parts) >= 3 and parts[-3].endswith(".app") and parts[-2:] == ("Contents", "Resources"):
         app = Path(*parts[:-2]) if parts[0] != "/" else Path("/", *parts[1:-2])
-    elif BASE.name == "app" and BASE.parent.name == "Resources" \
-            and BASE.parent.parent.name == "Contents" \
-            and BASE.parent.parent.parent.name.endswith(".app"):
-        app = BASE.parent.parent.parent
+    elif base.name == "app" and base.parent.name == "Resources" \
+            and base.parent.parent.name == "Contents" \
+            and base.parent.parent.parent.name.endswith(".app"):
+        app = base.parent.parent.parent
     else:
         return
     try:
@@ -2262,23 +2352,25 @@ def apply_update():
     data = fetch_bytes(info["zip_url"], timeout=120)
     files, new_ver = _zip_program_files(data)  # 校验全过才动文件
     backup_db("before-update")
-    backup_dir = _backup_program_files()
+    target_dir = update_target()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    backup_dir = _backup_program_files(target_dir)
     try:
         for rel, content in files.items():
             content = normalize_script_newlines(rel, content)
-            target = BASE / rel
+            target = target_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_suffix(target.suffix + ".upd-tmp")
             tmp.write_bytes(content)
             os.replace(tmp, target)
         # 新代码语法自检，不过则回滚
-        compile((BASE / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
+        compile((target_dir / "server.py").read_text(encoding="utf-8"), "server.py", "exec")
         # zip 覆盖会丢 .command/.sh 执行位，自重启前恢复，确保下次双击能启动
-        fix_script_permissions()
-        resign_app_bundle()
+        fix_script_permissions(target_dir)
+        resign_app_bundle(target_dir)
     except Exception as e:
-        _restore_program_files(backup_dir)
-        resign_app_bundle()
+        _restore_program_files(backup_dir, target_dir)
+        resign_app_bundle(target_dir)
         raise ValueError(f"更新写入失败，已回滚到 v{VERSION}（数据未动）：{e}")
     return {"ok": True, "updated": True, "from": VERSION, "to": new_ver,
             "backup": str(backup_dir), "notes": info["notes"]}
@@ -2294,12 +2386,16 @@ def restart_self():
                 HTTP_SERVER.socket.close()  # 直接关监听后 exec，避免 shutdown 后主线程先退出
         except Exception:
             pass
-        args = [sys.executable, str(BASE / "server.py"),
+        script = update_target() / "server.py"
+        if not script.exists():
+            script = BASE / "server.py"
+        os.environ["LEDGER_FIXED_APP"] = "1" if script.parent == APP_HOME else os.environ.get("LEDGER_FIXED_APP", "")
+        args = [sys.executable, str(script),
                 "--port", str(SERVER_PORT or 8765), "--no-browser"]
         if IS_WINDOWS:
             # Windows 无真 exec：新起进程（独立进程组）后本进程退出，端口已关监听释放
             flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            subprocess.Popen(args, cwd=str(BASE), creationflags=flags,
+            subprocess.Popen(args, cwd=str(script.parent), creationflags=flags,
                              close_fds=True)
             os._exit(0)
         os.execv(sys.executable, args)
@@ -2519,7 +2615,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.send_json(kuaidi_config_public())
             elif path == "/api/version":
-                self.send_json({"version": VERSION})
+                self.send_json({"version": VERSION, "translocated": is_translocated(),
+                                "fixed_app": BASE == APP_HOME})
             elif path == "/api/update/check":
                 if not self.require_user():
                     return
@@ -2962,6 +3059,7 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
+    ensure_fixed_app()  # app 包启动：程序固定到 ~/.progress-ledger/app/ 运行与更新
     _fixed, _failed = fix_script_permissions()
     if _fixed:
         print(f"已恢复启动脚本执行权限：{'、'.join(_fixed)}", flush=True)

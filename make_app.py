@@ -35,6 +35,7 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 cd "$RES"
+export LEDGER_BUNDLE=1
 exec "$PY" "$RES/server.py" --port 8765
 """
 
@@ -51,7 +52,9 @@ GUIDE = """进度台 使用说明
 【数据在哪】
 数据/备份/截图/API key 统一存 ~/.progress-ledger/，不在 app 里。
 旧版散文件目录的数据首次启动自动迁移过去，不丢数据；app 可随便移动、覆盖更新。
-工具内「检查更新」更新 app 内部程序，数据目录不动，更新后自动重启刷新。
+程序首次启动自动固定到 ~/.progress-ledger/app/ 运行，app 本体只作启动器；
+工具内「检查更新」只更新固定目录程序，永不写 app 包（macOS 隔离转位只读也不影响），
+数据目录不动，更新后自动重启刷新。建议把 app 拖到「应用程序」或桌面再打开。
 
 【Windows 员工】
 1. 解压「进度台-Windows.zip」得到「进度台」文件夹。

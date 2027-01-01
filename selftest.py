@@ -802,6 +802,87 @@ def t_toolbar_express():
 
 
 
+def t_translocation_fixed_app():
+    """模拟 AppTranslocation 只读 app：启动复制程序到固定目录运行，更新只写固定目录。"""
+    import shutil as _sh, subprocess as _sp, time as _time, zipfile as _zip
+    bundle = (tmp / "AppTranslocation" / "XYZ" / "d" / "进度台.app"
+              / "Contents" / "Resources" / "app")
+    bundle.mkdir(parents=True)
+    for name in ("server.py", "index.html", "version.json", "start.sh"):
+        _sh.copy2(BASE / name, bundle / name)
+    _sh.copytree(BASE / "vendor", bundle / "vendor",
+                 ignore=_sh.ignore_patterns("__pycache__"))
+    data = tmp / "trans-data"
+    env = dict(os.environ, LEDGER_BUNDLE="1", LEDGER_DATA_DIR=str(data),
+               LEDGER_DB=str(data / "ledger.db"), LEDGER_CONFIG=str(data / "config.json"),
+               LEDGER_BACKUP_DIR=str(data / "backups"), LEDGER_INBOX_DIR=str(data / "inbox"),
+               PYTHONDONTWRITEBYTECODE="1")
+    env.pop("LEDGER_FIXED_APP", None); env.pop("LEDGER_APP_HOME", None)
+    env.pop("LEDGER_BUNDLE_ORIGIN", None)
+    # app 包全只读（转位形态）
+    for f in sorted(bundle.rglob("*"), reverse=True):
+        os.chmod(f, 0o555 if f.is_dir() else 0o444)
+    os.chmod(bundle, 0o555)
+    port = 18765
+    proc = _sp.Popen([sys.executable, str(bundle / "server.py"), "--port", str(port),
+                      "--no-browser"], env=env, stdout=_sp.PIPE, stderr=_sp.STDOUT,
+                     text=True)
+    try:
+        ver = None
+        for _ in range(60):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version",
+                                            timeout=2) as r:
+                    ver = json.loads(r.read()); break
+            except Exception:
+                _time.sleep(0.5)
+        assert ver and ver["version"] == server.VERSION, ver
+        assert ver["translocated"] is True and ver["fixed_app"] is True, ver
+        fixed = data / "app"
+        assert (fixed / "server.py").exists() and (fixed / "vendor").is_dir()
+        assert os.access(fixed / "server.py", os.W_OK)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+    # 更新只写固定目录：bundle 只读也不报错，bundle 内 version.json 不变
+    def make_pkg():
+        buf = io.BytesIO()
+        src = (BASE / "server.py").read_text(encoding="utf-8").replace(
+            f'VERSION = "{server.VERSION}"', 'VERSION = "9.9.9"', 1)
+        with _zip.ZipFile(buf, "w") as zf:
+            zf.writestr("server.py", src); zf.writestr("index.html", "new")
+            zf.writestr("version.json", '{"version":"9.9.9"}')
+        return buf.getvalue()
+    saved = (server.BASE, server.APP_HOME, server.BACKUP_DIR, server.check_update,
+             server.fetch_bytes, server.backup_db)
+    try:
+        server.BASE = bundle; server.APP_HOME = data / "app"
+        server.BACKUP_DIR = tmp / "trans-backups"
+        server.backup_db = lambda *a, **k: None
+        server.check_update = lambda: {"has_update": True, "latest": "9.9.9",
+                                       "zip_url": "https://example.invalid/x.zip",
+                                       "notes": "t"}
+        server.fetch_bytes = lambda url, timeout=60: make_pkg()
+        assert server.update_target() == data / "app"
+        r = server.apply_update()
+        assert r["updated"] and r["to"] == "9.9.9", r
+        assert '"9.9.9"' in (data / "app" / "version.json").read_text()
+        assert server.VERSION in (bundle / "version.json").read_text(), "不应写 app 包"
+        # 固定目录更新后，旧 app 再启动不降级覆盖
+        assert server.sync_program_to_fixed(src=bundle, dst=data / "app") is False
+        assert '"9.9.9"' in (data / "app" / "version.json").read_text()
+    finally:
+        (server.BASE, server.APP_HOME, server.BACKUP_DIR, server.check_update,
+         server.fetch_bytes, server.backup_db) = saved
+        for f in sorted(bundle.rglob("*")):
+            try: os.chmod(f, 0o755 if f.is_dir() else 0o644)
+            except OSError: pass
+    return "只读转位启动→固定目录运行/更新只写固定目录/旧app不降级"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -824,6 +905,7 @@ def main():
     check("固定数据目录迁移/app打包", t_data_migration_app)
     check("Windows兼容/单包", t_windows_compat)
     check("顶栏固定/快递100查询", t_toolbar_express)
+    check("转位只读/程序固定目录", t_translocation_fixed_app)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

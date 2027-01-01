@@ -753,7 +753,7 @@ function renderEmpStats(){
 }
 async function load(){DATA=await api("/api/items");
   const u=DATA.user;
-  applyRoleUI(u);$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false)}
+  applyRoleUI(u);$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false);fetch("/api/version",{cache:"no-store"}).then(r=>r.json()).then(v=>{if(v.translocated)toast("提示：app 正被 macOS 隔离转位运行，更新不受影响；建议把「进度台.app」拖到「应用程序」或桌面后再打开")}).catch(()=>{})}
   const keep=(id,opts,all)=>{const v=$(id).value;$(id).innerHTML=`<option value="">${all}</option>`+opts.map(c=>`<option>${esc(c)}</option>`).join("");$(id).value=[...$(id).options].some(o=>o.value===v)?v:""};
   keep("fcat",DATA.categories,"全部分类");keep("fconf",DATA.confidences,"全部置信状态");
   render();refreshTransferDot()}
