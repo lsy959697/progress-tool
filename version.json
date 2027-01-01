@@ -1,1 +1,1 @@
-{"version": "1.8.12", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "修复 app 被 macOS 隔离转位只读导致更新失败：程序固定到 ~/.progress-ledger/app/ 运行与更新，app 只作启动器（本版需下载新 Mac 包替换一次，之后工具内更新恢复）"}
+{"version": "1.8.13", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "统计区只保留按分类大柱状图；快递查询卡移到月历下方（单号+手机尾号工具内直查）；页面宽度自适应，窄屏上下堆叠"}

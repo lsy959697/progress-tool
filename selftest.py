@@ -345,16 +345,24 @@ def t_columns_and_note():
 def t_stats_calendar():
     html = (BASE / "index.html").read_text(encoding="utf-8")
     for must in ('id="statsPanel"', 'id="calPanel"', "renderStats", "renderCalendar",
-                 "calMove(-1)", "calMove(1)", "回到本月", "完成率", "停滞分档",
+                 "calMove(-1)", "calMove(1)", "回到本月", "完成率", "按分类统计",
                  "本月新增", "本月完成", "selectedDate", "calPick"):
         assert must in html, f"统计/日历缺 {must}"
     assert 'id="summary"' not in html, "旧汇总卡未移除"
+    # 定版：只留按分类大图，去掉按主体/停滞分档柱状图
+    assert "按主体\"," not in html.split("renderStats")[1].split("function calMove")[0]
+    assert "停滞分档" not in html and 'dist big' not in html  # big 由 distHtml cls 拼
+    assert '"big")' in html and ".dist.big .drow" in html
+    # 响应式断点
+    assert "@media(max-width:900px)" in html and ".dash{grid-template-columns:1fr}" in html
+    assert "repeat(auto-fit,minmax(118px,1fr))" in html  # KPI 窄屏换行
+    assert ".tablewrap{" in html and "overflow:auto" in html  # 表格横滚
     # 日历翻月跨年逻辑（与前端同算法校验）
     def move(y, m, n):
         total = y * 12 + m + n
         return total // 12, total % 12
     assert move(2026, 11, 1) == (2027, 0) and move(2026, 0, -1) == (2025, 11)
-    return "统计面板/日历/翻月跨年/点日期筛选标记齐全，旧汇总卡已移除"
+    return "统计只留分类大图/日历翻月/点日期筛选/900px响应式断点"
 
 
 def t_transfers_handover():
@@ -753,7 +761,9 @@ def t_toolbar_express():
     # 顶栏静态置顶、不悬浮遮挡
     assert ".toolbar{position:static" in html, "顶栏应为静态栏"
     assert ".toolbar{position:sticky" not in html and "backdrop-filter:blur(22px)" not in html.split(".toolbar{")[1].split("}")[0]
-    assert "快递100查询" in html and 'id="expressModal"' in html
+    assert "快递查询" in html and 'id="expressPanel"' in html and 'id="expressModal"' not in html
+    assert html.index('id="calPanel"') < html.index('id="expressPanel"')  # 快递卡在月历下方
+    assert "手机尾号" in html and "展开全部轨迹" in html and "focusExpress" in html
     assert "phone_tail" in html and "exHistory" in html  # 历史只存后四位
     # 无 key 兜底
     server.save_config(clear_kuaidi=True)
@@ -798,7 +808,7 @@ def t_toolbar_express():
     except ValueError as e:
         assert "手机号" in str(e)
     server.save_config(clear_kuaidi=True)
-    return "顶栏静态不遮挡/无key官网兜底/mock轨迹状态映射/签名+后四位/历史只存尾号"
+    return "顶栏静态/快递卡月历下方/无key兜底/mock轨迹状态/签名+后四位/历史只存尾号"
 
 
 
