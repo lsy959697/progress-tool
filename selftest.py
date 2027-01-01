@@ -359,7 +359,7 @@ def t_stats_calendar():
     assert "align-items:stretch" in html and 'class="sidecol"' not in html
     assert html.index('id="statsPanel"') < html.index('id="calPanel"') < html.index('id="expressPanel"')
     # 中屏统计全宽+月历快递并排，窄屏堆叠，KPI 换行
-    assert "@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px}.splitter{display:none}#statsPanel{grid-column:1/-1}}" in html
+    assert "@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px;height:auto}.splitter,.hsplitter{display:none}#statsPanel{grid-column:1/-1}}" in html
     assert "@media(max-width:760px){.dash{grid-template-columns:1fr}" in html
     assert "repeat(auto-fit,minmax(104px,1fr))" in html  # KPI 窄屏换行
     assert ".tablewrap{" in html and "overflow:auto" in html  # 表格横滚
@@ -782,7 +782,12 @@ def t_toolbar_express():
     assert html.count('class="splitter"') == 2 and "initDashDrag" in html
     assert "ledger-dash-widths-" in html and "DATA.user.name" in html
     assert "dblclick" in html and "DASH_MIN" in html and "window.innerWidth<=1180" in html
-    assert "restoreDashWidths();initDashDrag();" in html
+    assert "restoreDashWidths();initDashDrag();restoreDashHeight();initDashHeightDrag();" in html
+    # 三卡整体高度拖拽：底部横条/按账号保存/双击恢复/最小最大高/低高自适应不溢出
+    assert 'id="dashHSplit"' in html and "initDashHeightDrag" in html and "ledger-dash-height-" in html
+    assert "DASH_H_MIN=460" in html and "DASH_H_MAX=920" in html and "cursor:row-resize" in html
+    assert ".dash.dash-low" in html and ".dash.dash-tall" in html and "#exResult{overflow-y:auto" in html
+    assert "height:var(--dashH,auto)" in html
     assert "container-type:inline-size" in html and "@container (max-width:420px)" in html
     assert "@container (max-width:330px)" in html  # 拖窄时 KPI/月历/快递卡内自适应
     assert "phone_tail" in html and "exHistory" in html  # 历史只存后四位

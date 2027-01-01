@@ -1,5 +1,5 @@
 {
-  "version": "1.8.17",
+  "version": "1.8.18",
   "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
-  "notes": "顶栏一排整理（更多/用户菜单）；三卡宽度可拖拽调整并按账号保存，双击恢复默认"
+  "notes": "三卡整体高度可拖拽调整（底部横条），按账号保存、双击恢复默认，拖高拖低卡内自适应不溢出"
 }

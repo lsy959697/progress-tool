@@ -44,7 +44,32 @@ button.primary:hover{color:#fff;opacity:.9}
 main{max-width:1480px;margin:0 auto;padding:4px 16px 60px}
 /* 顶部三卡一排：数据统计 / 月历 / 快递查询，等高对齐（内容层不透明，玻璃只在悬浮层） */
 .dash{display:grid;grid-template-columns:minmax(0,var(--dw1,1.45fr)) 10px minmax(0,var(--dw2,.92fr)) 10px minmax(0,var(--dw3,.92fr));
-gap:4px;margin:14px 0;align-items:stretch}
+gap:4px;margin:14px 0 2px;align-items:stretch;height:var(--dashH,auto)}
+.hsplitter{height:16px;cursor:row-resize;border-radius:99px;position:relative;touch-action:none;margin:0 0 8px}
+.hsplitter::after{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+width:56px;height:5px;border-radius:99px;background:color-mix(in srgb,var(--line) 90%,transparent)}
+.hsplitter:hover::after,.hsplitter.dragging::after{background:var(--accent)}
+body.dash-vdragging{cursor:row-resize;user-select:none}
+/* 高度拖拽自适应：内容随高度缩放/滚动，不重叠不溢出不截断 */
+.dash .panel{overflow:hidden;min-height:0}
+.distgrid,.dist.big,.calgrid,#exResult{min-height:0}
+#exResult{overflow-y:auto;scrollbar-width:thin}
+.dash.dash-low .panel{padding:14px 18px}
+.dash.dash-low .cardhead,.dash.dash-low .exhead{margin-bottom:9px}
+.dash.dash-low .kpi{padding:8px 11px}.dash.dash-low .kpi b{font-size:21px}
+.dash.dash-low .distgrid{margin-top:10px}
+.dash.dash-low .dist.big .drow{padding:3.5px 8px;font-size:14px}
+.dash.dash-low .dist.big .drow .track{height:9px}
+.dash.dash-low .monthline{margin-top:9px;padding-top:9px}
+.dash.dash-low .calday{padding:3px 0 6px;font-size:13px}
+.dash.dash-low .calclock{margin:2px 0 6px}
+.dash.dash-low .calfoot{margin-top:8px;padding-top:8px}
+.dash.dash-low .exform{gap:7px}
+.dash.dash-low .exform input,.dash.dash-low .exform select{padding:8px 14px;font-size:14px}
+.dash.dash-low .exempty{padding:10px 8px;gap:8px;margin-top:9px}
+.dash.dash-tall .dist.big .drow{padding:10px 8px}
+.dash.dash-tall .calday{padding:9px 0 12px;font-size:15px}
+.dash.dash-tall .kpi{padding:16px 14px}
 .splitter{cursor:col-resize;border-radius:99px;position:relative;touch-action:none}
 .splitter::after{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
 width:4px;height:44px;border-radius:99px;background:color-mix(in srgb,var(--line) 90%,transparent)}
@@ -202,7 +227,7 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 .setrow input[type=text]{border-radius:10px;padding:6px 10px}
 .subchecks{display:flex;gap:6px;flex-wrap:wrap}
 .subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
-@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px}.splitter{display:none}#statsPanel{grid-column:1/-1}}
+@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px;height:auto}.splitter,.hsplitter{display:none}#statsPanel{grid-column:1/-1}}
 @media(max-width:760px){.dash{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}}
 @media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
 @media(max-width:760px){
@@ -340,7 +365,7 @@ width:100%;border-radius:12px;padding:9px 13px}
         <button onclick="closeMenus();showSelfcheck()">自检</button>
         <span class="updwrap" data-admin-only><button id="updateBtn" onclick="closeMenus();checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
         <div class="sep"></div>
-        <div class="ver">版本 <span id="verTop"></span> · 拖三卡间分隔条调宽，双击恢复</div>
+        <div class="ver">版本 <span id="verTop"></span> · 拖三卡间分隔条调宽、底部横条调高，双击恢复</div>
       </div></span>
     <span class="menuwrap"><button id="userChipBtn" onclick="toggleMenu('userMenu',event)"><span id="userChip"></span> ▾</button>
       <div class="menu" id="userMenu">
@@ -384,6 +409,7 @@ width:100%;border-radius:12px;padding:9px 13px}
       </div>
     </details>
   </div></div>
+  <div class="hsplitter" id="dashHSplit" title="拖动调整三卡整体高度，双击恢复默认"></div>
   <div class="tabs" id="tabs"></div>
   <div class="filters">
     <input id="kw" placeholder="搜索编号 / 事项 / 节点 / 等谁" style="min-width:260px" oninput="render()">
@@ -799,7 +825,7 @@ function applyRoleUI(u){
   if($("settingsTitle"))$("settingsTitle").textContent=admin?"账号与主体设置":"我的账号";
   if($("transferTitle"))$("transferTitle").textContent=admin?"事项转移与通知":"我的转移与通知";
   if(u&&!admin)document.querySelectorAll("[data-admin-only]").forEach(el=>el.remove());
-  restoreDashWidths();initDashDrag();
+  restoreDashWidths();initDashDrag();restoreDashHeight();initDashHeightDrag();
 }
 /* ---- 管理员：员工统计 ---- */
 let empPeriod="week",empOffset=0,empSort={f:"processed",dir:-1},EMP=null;
@@ -1372,6 +1398,43 @@ function initDashDrag(){
         try{localStorage.setItem(dashKey(),JSON.stringify(w.map(v=>+(v/total*3.29).toFixed(3))))}catch(e){}};
       document.addEventListener("pointermove",move);
       document.addEventListener("pointerup",up)})})}
+
+/* ---- 三卡整体高度拖拽（宽屏；按账号存 localStorage，双击恢复默认） ---- */
+const DASH_H_MIN=460,DASH_H_MAX=920;
+const dashHKey=()=>"ledger-dash-height-"+((DATA.user&&DATA.user.name)||"guest");
+function applyDashHeight(h){
+  const dash=$("dash");if(!dash)return;
+  if(h==null){dash.style.removeProperty("--dashH");
+    dash.classList.remove("dash-low","dash-tall");return}
+  h=Math.round(Math.max(DASH_H_MIN,Math.min(DASH_H_MAX,h)));
+  dash.style.setProperty("--dashH",h+"px");
+  dash.classList.toggle("dash-low",h<540);
+  dash.classList.toggle("dash-tall",h>680);
+  return h}
+function restoreDashHeight(){
+  try{const h=+localStorage.getItem(dashHKey());
+    if(h>=DASH_H_MIN&&h<=DASH_H_MAX){applyDashHeight(h);return}}catch(e){}
+  applyDashHeight(null)}
+function initDashHeightDrag(){
+  const sp=$("dashHSplit"),dash=$("dash");
+  if(!sp||!dash||sp._dragInit)return;sp._dragInit=1;
+  sp.addEventListener("dblclick",()=>{
+    try{localStorage.removeItem(dashHKey())}catch(e){}
+    applyDashHeight(null);toast("三卡高度已恢复默认")});
+  sp.addEventListener("pointerdown",ev=>{
+    if(window.innerWidth<=1180)return;  // 中窄屏堆叠布局下禁用
+    ev.preventDefault();
+    const startY=ev.clientY,startH=dash.getBoundingClientRect().height;
+    sp.classList.add("dragging");document.body.classList.add("dash-vdragging");
+    const move=e=>applyDashHeight(startH+(e.clientY-startY));
+    const up=()=>{
+      document.removeEventListener("pointermove",move);
+      document.removeEventListener("pointerup",up);
+      sp.classList.remove("dragging");document.body.classList.remove("dash-vdragging");
+      const h=Math.round(dash.getBoundingClientRect().height);
+      try{localStorage.setItem(dashHKey(),String(h))}catch(e){}};
+    document.addEventListener("pointermove",move);
+    document.addEventListener("pointerup",up)})}
 
 /* ---- 工具内一键更新 ---- */
 let UPD=null;
