@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.22"
+VERSION = "1.8.23"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -1960,6 +1960,8 @@ def load_config():
     cfg["api_key"] = ""
     cfg["kuaidi_customer"] = ""
     cfg["kuaidi_key"] = ""
+    cfg["materials_token"] = ""
+    cfg["materials_repo"] = "lsy959697/progress-materials"
     cfg["update_url"] = os.environ.get("LEDGER_UPDATE_URL", DEFAULT_UPDATE_URL)
     data = _read_config_file(CONFIG_PATH)
     # 首次迁移：固定位置没 key、旧程序目录 config.json 有，则把旧配置迁到固定位置。
@@ -1976,14 +1978,16 @@ def load_config():
                 data = merged
             except OSError:
                 data = merged  # 写不进去也先用旧 key，本次运行不丢
-    for k in ("api_key", "model", "base_url", "update_url", "kuaidi_customer", "kuaidi_key"):
+    for k in ("api_key", "model", "base_url", "update_url", "kuaidi_customer", "kuaidi_key",
+              "materials_token", "materials_repo"):
         if str(data.get(k, "")).strip():
             cfg[k] = str(data[k]).strip()
     return cfg
 
 
 def save_config(api_key=None, model=None, base_url=None, clear_key=False, update_url=None,
-                kuaidi_customer=None, kuaidi_key=None, clear_kuaidi=False):
+                kuaidi_customer=None, kuaidi_key=None, clear_kuaidi=False,
+                materials_token=None, materials_repo=None, clear_materials=False):
     cfg = load_config()
     if clear_key:
         cfg["api_key"] = ""
@@ -2002,6 +2006,12 @@ def save_config(api_key=None, model=None, base_url=None, clear_key=False, update
         cfg["kuaidi_customer"] = kuaidi_customer.strip()
     if kuaidi_key:
         cfg["kuaidi_key"] = kuaidi_key.strip()
+    if clear_materials:
+        cfg["materials_token"] = ""
+    if materials_token:
+        cfg["materials_token"] = materials_token.strip()
+    if materials_repo and materials_repo.strip():
+        cfg["materials_repo"] = materials_repo.strip().strip("/")
     _write_config_file(cfg)
     return cfg
 
@@ -2571,6 +2581,231 @@ def restart_self():
 
 # ---------- HTTP ----------
 
+# ---------- 材料库（私有 GitHub 仓库，全员同权限） ----------
+# 文件存私有仓库（默认 lsy959697/progress-materials），不进公开更新仓库；
+# 访问令牌只存本机固定 config，不回显明文。删除/覆盖靠 Git 历史可恢复。
+MATERIALS_API_BASE = os.environ.get("LEDGER_GITHUB_API", "https://api.github.com")
+MATERIALS_MAX_BYTES = 25 * 1024 * 1024  # contents API 实用上限，超限提示压缩/拆分
+MATERIALS_PRESET_DIRS = ["中卫", "检验", "益研", "通用资料"]
+
+
+def materials_config_public():
+    cfg = load_config()
+    tok = cfg.get("materials_token", "")
+    return {"configured": bool(tok), "token_tail": tok[-4:] if tok else "",
+            "repo": cfg.get("materials_repo", "lsy959697/progress-materials"),
+            "config_path": str(CONFIG_PATH),
+            "preset_dirs": MATERIALS_PRESET_DIRS,
+            "max_mb": MATERIALS_MAX_BYTES // 1024 // 1024}
+
+
+def _mat_clean_path(p):
+    p = str(p or "").strip().strip("/")
+    parts = [x for x in p.split("/") if x not in ("", ".", "..")]
+    return "/".join(parts)
+
+
+def _gh_request(method, api_path, body=None, raw=False):
+    cfg = load_config()
+    token = cfg.get("materials_token", "")
+    if not token:
+        raise ValueError("材料库未配置访问令牌，请按界面引导配置")
+    repo = cfg.get("materials_repo", "lsy959697/progress-materials")
+    url = f"{MATERIALS_API_BASE}/repos/{repo}{api_path}"
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Ledger/" + VERSION,
+        "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            payload = r.read()
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = json.loads(e.read().decode("utf-8", "replace")).get("message", "")
+        except Exception:
+            pass
+        if e.code == 401:
+            raise ValueError("材料库令牌无效或已过期，请重新生成令牌后在材料库里更新")
+        if e.code == 404:
+            raise ValueError("材料库仓库或文件不存在：请确认私有仓库已建好、"
+                             "令牌对该仓库有 Contents 读写权限、路径无误")
+        if e.code == 422:
+            raise ValueError("GitHub 拒绝了这次操作（可能文件已存在或内容冲突），刷新列表后重试")
+        raise ValueError(f"GitHub 接口错误 {e.code}：{detail or e.reason}")
+    except urllib.error.URLError as e:
+        raise ValueError(f"连不上 GitHub：{e.reason}，请检查网络后重试")
+    if raw:
+        return payload
+    return json.loads(payload.decode("utf-8")) if payload else {}
+
+
+def _mat_contents_path(path):
+    path = _mat_clean_path(path)
+    return "/contents/" + quote(path, safe="/") if path else "/contents"
+
+
+def _mat_latest_commit(path):
+    try:
+        commits = _gh_request("GET", "/commits?per_page=1&path=" + quote(path, safe=""))
+        if commits:
+            c = commits[0]
+            return {"updated": (c.get("commit", {}).get("author", {}) or {}).get("date", ""),
+                    "message": (c.get("commit", {}) or {}).get("message", "")}
+    except Exception:
+        pass
+    return {"updated": "", "message": ""}
+
+
+def materials_list(path=""):
+    path = _mat_clean_path(path)
+    data = _gh_request("GET", _mat_contents_path(path))
+    if isinstance(data, dict):  # 单文件
+        data = [data]
+    entries = []
+    for it in data or []:
+        if it.get("name") == ".gitkeep":
+            continue
+        e = {"name": it.get("name", ""), "path": it.get("path", ""),
+             "type": it.get("type", "file"), "size": it.get("size", 0),
+             "sha": it.get("sha", ""), "updated": "", "uploader": ""}
+        entries.append(e)
+    # 并行取每个条目最近提交（更新时间/上传人写在提交信息里）
+    def fill(e):
+        info = _mat_latest_commit(e["path"])
+        e["updated"] = info["updated"]
+        m = re.search(r"by\s+(.+)$", info["message"] or "")
+        e["uploader"] = m.group(1).strip() if m else ""
+    threads = [threading.Thread(target=fill, args=(e,)) for e in entries]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    entries.sort(key=lambda e: (0 if e["type"] == "dir" else 1, e["name"]))
+    return {"path": path, "entries": entries, "repo": materials_config_public()["repo"]}
+
+
+def materials_search(q):
+    q = str(q or "").strip().lower()
+    if not q:
+        return {"entries": []}
+    data = _gh_request("GET", "/git/trees/HEAD?recursive=1")
+    entries = []
+    for it in (data.get("tree") or []):
+        if it.get("type") != "blob" or it.get("path", "").endswith(".gitkeep"):
+            continue
+        if q in it.get("path", "").lower():
+            entries.append({"name": it["path"].rsplit("/", 1)[-1], "path": it["path"],
+                            "type": "file", "size": it.get("size", 0),
+                            "sha": it.get("sha", ""), "updated": "", "uploader": ""})
+    return {"entries": entries[:200], "truncated": bool(data.get("truncated"))}
+
+
+def materials_upload(path, name, content_b64, user, overwrite=False):
+    name = str(name or "").strip().strip("/")
+    if not name or "/" in name:
+        raise ValueError("文件名无效")
+    try:
+        raw = base64.b64decode(content_b64 or "", validate=False)
+    except Exception:
+        raise ValueError("文件内容读取失败，请重新选择文件")
+    if len(raw) > MATERIALS_MAX_BYTES:
+        raise ValueError(f"单文件超过 {MATERIALS_MAX_BYTES // 1024 // 1024}MB 上限"
+                         "（GitHub 接口限制），请先压缩或拆分后再上传")
+    full = _mat_clean_path((path or "") + "/" + name)
+    sha = None
+    try:
+        existing = _gh_request("GET", _mat_contents_path(full))
+        if isinstance(existing, dict) and existing.get("sha"):
+            if not overwrite:
+                return {"conflict": True, "path": full,
+                        "error": f"「{name}」已存在，确认后将覆盖（旧版在 Git 历史里可恢复）"}
+            sha = existing["sha"]
+    except ValueError as e:
+        if "不存在" not in str(e):
+            raise
+    body = {"message": f"材料库上传 {full} by {user.get('name','')}",
+            "content": base64.b64encode(raw).decode()}
+    if sha:
+        body["sha"] = sha
+    _gh_request("PUT", _mat_contents_path(full), body)
+    return {"ok": True, "path": full, "size": len(raw)}
+
+
+def materials_mkdir(path, user):
+    path = _mat_clean_path(path)
+    if not path:
+        raise ValueError("文件夹名不能为空")
+    keep = path + "/.gitkeep"
+    try:
+        _gh_request("GET", _mat_contents_path(keep))
+        return {"ok": True, "path": path, "exists": True}
+    except ValueError as e:
+        if "不存在" not in str(e):
+            raise
+    _gh_request("PUT", _mat_contents_path(keep),
+                {"message": f"材料库新建文件夹 {path} by {user.get('name','')}",
+                 "content": base64.b64encode(b"").decode()})
+    return {"ok": True, "path": path}
+
+
+def materials_delete(path, user):
+    path = _mat_clean_path(path)
+    if not path:
+        raise ValueError("路径无效")
+    info = _gh_request("GET", _mat_contents_path(path))
+    if isinstance(info, list):  # 文件夹：逐个删（含 .gitkeep）
+        for it in info:
+            if it.get("type") == "dir":
+                materials_delete(it["path"], user)
+            else:
+                _gh_request("DELETE", _mat_contents_path(it["path"]),
+                            {"message": f"材料库删除 {it['path']} by {user.get('name','')}",
+                             "sha": it["sha"]})
+        return {"ok": True, "path": path}
+    _gh_request("DELETE", _mat_contents_path(path),
+                {"message": f"材料库删除 {path} by {user.get('name','')}",
+                 "sha": info["sha"]})
+    return {"ok": True, "path": path}
+
+
+def materials_rename(old, new, user):
+    old, new = _mat_clean_path(old), _mat_clean_path(new)
+    if not old or not new or old == new:
+        raise ValueError("改名路径无效")
+    info = _gh_request("GET", _mat_contents_path(old))
+    if isinstance(info, list):
+        raise ValueError("文件夹改名请逐个移动文件，或新建文件夹后重新上传")
+    if (info.get("size") or 0) > MATERIALS_MAX_BYTES:
+        raise ValueError("文件过大，改名请在 GitHub 仓库网页上操作")
+    raw = _gh_request("GET", _mat_contents_path(old), raw=True)
+    try:
+        _gh_request("GET", _mat_contents_path(new))
+        raise ValueError("目标名称已存在，请换个名字")
+    except ValueError as e:
+        if "不存在" not in str(e):
+            raise
+    _gh_request("PUT", _mat_contents_path(new),
+                {"message": f"材料库改名 {old} -> {new} by {user.get('name','')}",
+                 "content": base64.b64encode(raw).decode()})
+    _gh_request("DELETE", _mat_contents_path(old),
+                {"message": f"材料库改名删除旧文件 {old} by {user.get('name','')}",
+                 "sha": info["sha"]})
+    return {"ok": True, "path": new}
+
+
+def materials_download(path):
+    path = _mat_clean_path(path)
+    if not path:
+        raise ValueError("路径无效")
+    raw = _gh_request("GET", _mat_contents_path(path), raw=True)
+    return path.rsplit("/", 1)[-1], raw
+
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # keep-alive，避免 Safari 复用已断连接报 Load failed
     server_version = "Ledger/" + VERSION
@@ -2799,6 +3034,28 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.require_user():
                     return
                 self.send_json(kuaidi_config_public())
+            elif path == "/api/materials/config":
+                if not self.require_user():
+                    return
+                self.send_json(materials_config_public())
+            elif path in ("/api/materials/list", "/api/materials/search",
+                          "/api/materials/download"):
+                if not self.require_user():
+                    return
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    if path == "/api/materials/list":
+                        self.send_json(materials_list((qs.get("path") or [""])[0]))
+                    elif path == "/api/materials/search":
+                        self.send_json(materials_search((qs.get("q") or [""])[0]))
+                    else:
+                        fname, raw = materials_download((qs.get("path") or [""])[0])
+                        self._send(raw, 200, "application/octet-stream",
+                                   {"Content-Disposition":
+                                    "attachment; filename*=UTF-8''" + quote(fname)})
+                except ValueError as e:
+                    self.send_json({"error": redact(str(e)),
+                                    "configured": materials_config_public()["configured"]}, 400)
             elif path == "/api/version":
                 self.send_json({"version": VERSION, "translocated": is_translocated(),
                                 "fixed_app": BASE == APP_HOME})
@@ -3091,6 +3348,37 @@ class Handler(BaseHTTPRequestHandler):
                             kuaidi_key=data.get("key"),
                             clear_kuaidi=bool(data.get("clear")))
                 self.send_json(kuaidi_config_public())
+            elif path == "/api/materials/config":
+                if not self.require_user():  # 全员同权限：令牌存本机，谁的电脑谁配
+                    return
+                data = self.read_json()
+                save_config(materials_token=data.get("token"),
+                            materials_repo=data.get("repo"),
+                            clear_materials=bool(data.get("clear")))
+                self.send_json(materials_config_public())
+            elif path.startswith("/api/materials/"):
+                user = self.require_user()  # 材料库不分员工管理员
+                if not user:
+                    return
+                data = self.read_json()
+                try:
+                    if path == "/api/materials/upload":
+                        r = materials_upload(data.get("path"), data.get("name"),
+                                             data.get("content_b64"), user,
+                                             overwrite=bool(data.get("overwrite")))
+                        self.send_json(r, 409 if r.get("conflict") else 200)
+                    elif path == "/api/materials/mkdir":
+                        self.send_json(materials_mkdir(data.get("path"), user))
+                    elif path == "/api/materials/delete":
+                        self.send_json(materials_delete(data.get("path"), user))
+                    elif path == "/api/materials/rename":
+                        self.send_json(materials_rename(data.get("from"),
+                                                        data.get("to"), user))
+                    else:
+                        self.send_json({"error": "not found"}, 404)
+                except ValueError as e:
+                    self.send_json({"error": redact(str(e)),
+                                    "configured": materials_config_public()["configured"]}, 400)
             elif path == "/api/express/query":
                 if not self.require_user():
                     return

@@ -375,6 +375,27 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
 .qfznums label{color:var(--muted);font-size:13px;display:grid;gap:4px}
 .qfznums input{width:100%;border-radius:12px}
 .qfzchecks{display:flex;gap:12px;flex-wrap:wrap;font-size:14px}
+
+/* 材料库 */
+.matsheet{max-width:980px}
+.mathead{display:flex;align-items:center;gap:10px}
+.mathead h3{margin:0;font-size:19px}
+.matbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 10px}
+.matbar input[type=search]{flex:1;min-width:180px}
+.crumbs{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:14px}
+.crumbs button{padding:4px 10px;border-radius:999px}
+.dropzone{border:1.5px dashed color-mix(in srgb,var(--accent) 55%,transparent);border-radius:18px;
+ padding:16px;text-align:center;color:var(--muted);margin:10px 0;transition:background .15s}
+.dropzone.over{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text)}
+.mattable{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
+.mattable td:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mattable th{text-align:left;color:var(--muted);font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
+.mattable td{padding:9px 8px;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent);vertical-align:middle}
+.mattable .ops{white-space:nowrap;text-align:right}
+.mattable .ops button{padding:4px 12px;margin-left:6px}
+.matguide{background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:18px;padding:16px 20px;line-height:1.9}
+.matcfg{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.matcfg input{flex:1;min-width:200px}
 </style></head><body>
 <div class="toolbar">
   <h1>项目台账</h1>
@@ -383,6 +404,7 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
     <button class="primary" onclick="openInbox()">数据引入</button>
     <button onclick="openExpress()">快递查询</button>
     <button onclick="openQfz()">骑缝章</button>
+    <button onclick="openMaterials()">材料库</button>
   </div>
   <div class="spacer"></div>
   <div class="tbgroup">
@@ -442,6 +464,12 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
 </main>
 
 <aside class="drawer" id="drawer"></aside>
+
+<div class="modal" id="matModal"><div class="sheet matsheet">
+  <div class="mathead"><h3>材料库</h3><span class="muted" id="matRepo"></span>
+    <span style="flex:1"></span><button onclick="closeModal('matModal')">关闭</button></div>
+  <div id="matBody"></div>
+</div></div>
 <div class="modal" id="expressModal"><div class="sheet exsheet">
   <div class="panel excard" id="expressPanel">
     <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span><button onclick="closeModal('expressModal')" style="margin-left:8px;padding:4px 12px">关闭</button></div>
@@ -2281,4 +2309,130 @@ async function qfzExport(){
   }catch(e){qfzErr("导出失败："+e.message)}
   finally{btn.disabled=false;btn.textContent="导出盖章 PDF"}}
 
+
+/* ---- 材料库（私有 GitHub 仓库，全员同权限） ---- */
+let matPath="", matCfg=null;
+async function openMaterials(){openModal("matModal");matPath="";await loadMaterials("")}
+function matSize(n){if(!n)return"—";if(n<1024)return n+" B";if(n<1048576)return (n/1024).toFixed(1)+" KB";return (n/1048576).toFixed(1)+" MB"}
+function matDate(t){return t?t.slice(0,10)+" "+t.slice(11,16):"—"}
+async function loadMaterials(path){
+  matPath=path||"";
+  const body=$("matBody");body.innerHTML='<p class="muted">加载中…</p>';
+  try{
+    matCfg=await api("/api/materials/config");
+    $("matRepo").textContent="私有仓库 "+matCfg.repo;
+    if(!matCfg.configured){renderMatGuide();return}
+    const d=await api("/api/materials/list?path="+encodeURIComponent(matPath));
+    renderMatList(d.entries||[]);
+  }catch(e){renderMatError(e)}
+}
+function renderMatGuide(){
+  $("matBody").innerHTML=`<div class="matguide"><b>首次使用，先完成三步（每台电脑一次）：</b><br>
+  1. 在 GitHub 新建<b>私有</b>仓库 <b>progress-materials</b>（New repository → 名字填 progress-materials → 选 Private → Create）<br>
+  2. 生成访问令牌：GitHub 头像 → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token，只选 progress-materials 仓库，权限 Contents 选 Read and write<br>
+  3. 把令牌粘贴到下面保存。令牌只存本机，材料存在私有仓库，全员可上传下载修改。</div>
+  <div class="matcfg"><input id="matRepoIn" value="${esc(matCfg?matCfg.repo:"lsy959697/progress-materials")}" placeholder="仓库 owner/name">
+  <input id="matTokenIn" type="password" placeholder="粘贴 GitHub 访问令牌">
+  <button class="primary" onclick="saveMatCfg()">保存并打开材料库</button></div>`;
+}
+function renderMatError(e){
+  $("matBody").innerHTML=`<p class="err">${esc(e.message)}</p>
+  <div class="matcfg"><input id="matRepoIn" value="${esc(matCfg?matCfg.repo:"lsy959697/progress-materials")}" placeholder="仓库 owner/name">
+  <input id="matTokenIn" type="password" placeholder="更新访问令牌（留空不改）">
+  <button class="primary" onclick="saveMatCfg()">保存配置</button>
+  <button onclick="loadMaterials(matPath)">重试</button></div>
+  <p class="muted">仓库还没建？GitHub 新建私有仓库 progress-materials，令牌只给该仓库 Contents 读写权限。</p>`;
+}
+async function saveMatCfg(){
+  try{matCfg=await api("/api/materials/config",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({token:$("matTokenIn").value.trim(),repo:$("matRepoIn").value.trim()})});
+    toast("材料库配置已保存（令牌只存本机）");loadMaterials(matPath);
+  }catch(e){toast(e.message)}
+}
+function matCrumbs(){
+  const parts=matPath?matPath.split("/"):[];
+  let h=`<button onclick="loadMaterials('')">材料库</button>`;
+  let acc="";
+  for(const part of parts){acc=acc?acc+"/"+part:part;const a=acc;
+    h+=` <span class="muted">/</span> <button onclick="loadMaterials('${a.replace(/'/g,"\\'")}')">${esc(part)}</button>`}
+  return h;
+}
+function renderMatList(entries){
+  const rows=entries.map(e=>{
+    const isDir=e.type==="dir";
+    return `<tr><td>${isDir?"📁":"📄"} ${isDir?`<a href="#" onclick="loadMaterials('${e.path.replace(/'/g,"\\'")}');return false">${esc(e.name)}</a>`:esc(e.name)}</td>
+    <td>${isDir?"—":matSize(e.size)}</td><td>${matDate(e.updated)}</td><td>${esc(e.uploader||"—")}</td>
+    <td class="ops">${isDir?"":`<button onclick="matDownload('${e.path.replace(/'/g,"\\'")}')">下载</button>`}
+    <button onclick="matRename('${e.path.replace(/'/g,"\\'")}','${e.name.replace(/'/g,"\\'")}')">改名</button>
+    <button onclick="matDelete('${e.path.replace(/'/g,"\\'")}','${e.name.replace(/'/g,"\\'")}')">删除</button></td></tr>`}).join("");
+  $("matBody").innerHTML=`
+  <div class="matbar"><span class="crumbs">${matCrumbs()}</span><span style="flex:1"></span>
+    <input type="search" id="matQ" placeholder="搜索全部材料" onkeydown="if(event.key==='Enter')matSearch()">
+    <button onclick="matSearch()">搜索</button>
+    <button onclick="matMkdir()">新建文件夹</button>
+    <button onclick="document.getElementById('matFiles').click()">上传文件</button>
+    <input type="file" id="matFiles" multiple hidden onchange="matUploadFiles(this.files);this.value=''">
+  </div>
+  <div class="dropzone" id="matDrop">把结算包 / 立项文件 / 发票抬头等文件拖到这里上传（多文件，单文件上限 ${matCfg?matCfg.max_mb:25}MB，超限先压缩拆分）</div>
+  ${entries.length?`<table class="mattable"><tr><th>名称</th><th>大小</th><th>更新时间</th><th>上传人</th><th></th></tr>${rows}</table>`
+    :`<p class="muted">这个文件夹是空的。${matPath?"":"可一键建预设文件夹："+(matCfg.preset_dirs||[]).join(" / ")+` <button onclick="matPreset()">建预设文件夹</button>`}</p>`}
+  <p class="muted">全员同权限，可上传、下载、改名、删除；删除和覆盖在 Git 历史里可恢复。令牌尾号 ${esc(matCfg.token_tail||"")}，只存本机。</p>`;
+  const dz=$("matDrop");
+  dz.ondragover=ev=>{ev.preventDefault();dz.classList.add("over")};
+  dz.ondragleave=()=>dz.classList.remove("over");
+  dz.ondrop=ev=>{ev.preventDefault();dz.classList.remove("over");matUploadFiles(ev.dataTransfer.files)};
+}
+async function matPreset(){
+  try{for(const d of matCfg.preset_dirs)await api("/api/materials/mkdir",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({path:d})});
+    toast("预设文件夹已建好");loadMaterials("");
+  }catch(e){toast(e.message)}
+}
+async function matSearch(){
+  const q=$("matQ").value.trim();if(!q){loadMaterials(matPath);return}
+  try{const d=await api("/api/materials/search?q="+encodeURIComponent(q));
+    const keep=matPath;matPath="";renderMatList(d.entries||[]);
+    toast(`搜索到 ${(d.entries||[]).length} 个文件`);matPath=keep;
+  }catch(e){toast(e.message)}
+}
+function matDownload(path){window.location="/api/materials/download?path="+encodeURIComponent(path)}
+async function matMkdir(){
+  const name=prompt("新文件夹名（建在当前目录下）");if(!name)return;
+  try{await api("/api/materials/mkdir",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({path:(matPath?matPath+"/":"")+name.trim()})});
+    toast("文件夹已建");loadMaterials(matPath);
+  }catch(e){toast(e.message)}
+}
+async function matDelete(path,name){
+  if(!confirm(`删除「${name}」？\n删除后可在 Git 历史里恢复。`))return;
+  try{await api("/api/materials/delete",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({path})});toast("已删除");loadMaterials(matPath);
+  }catch(e){toast(e.message)}
+}
+async function matRename(path,name){
+  const nn=prompt("新名称",name);if(!nn||nn.trim()===name)return;
+  const dir=path.includes("/")?path.slice(0,path.lastIndexOf("/")+1):"";
+  try{await api("/api/materials/rename",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({from:path,to:dir+nn.trim()})});toast("已改名");loadMaterials(matPath);
+  }catch(e){toast(e.message)}
+}
+async function matUploadFiles(files){
+  const list=[...files];if(!list.length)return;
+  for(const f of list){
+    if(f.size>(matCfg?matCfg.max_mb:25)*1048576){toast(`「${f.name}」超过单文件上限，请压缩拆分`);continue}
+    toast(`上传中：${f.name}…`);
+    const b64=await new Promise((res,rej)=>{const r=new FileReader();
+      r.onload=()=>res(String(r.result).split(",")[1]||"");r.onerror=rej;r.readAsDataURL(f)});
+    const send=ow=>fetch("/api/materials/upload",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({path:matPath,name:f.name,content_b64:b64,overwrite:ow})});
+    let r=await send(false);let d=await r.json().catch(()=>({}));
+    if(r.status===409){
+      if(!confirm(d.error||"文件已存在，覆盖？"))continue;
+      r=await send(true);d=await r.json().catch(()=>({}));
+    }
+    if(!r.ok){toast(d.error||("上传失败 HTTP "+r.status));continue}
+    toast(`已上传：${f.name}`);
+  }
+  loadMaterials(matPath);
+}
 </script></body></html>

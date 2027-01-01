@@ -1,5 +1,5 @@
 {
-  "version": "1.8.22",
+  "version": "1.8.23",
   "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
-  "notes": "骑缝章与单页章叠加共存不跳页；拖动定位页边骑缝/页内单页/手柄缩放/吸附辅助线；顶栏统一"
+  "notes": "顶部新增材料库入口：文件存私有 GitHub 仓库 progress-materials，全员同权限上传下载改名删除，令牌只存本机"
 }

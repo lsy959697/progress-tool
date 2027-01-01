@@ -1069,6 +1069,136 @@ def t_reminders():
         assert must in html, f"前端缺 {must}"
     return "手动/勾选创建、到期计数、延期删旧生新、完成删除、权限隔离、HTTP链路"
 
+def t_materials():
+    # mock GitHub API：内存仓库，验证材料库全链路（不联网、不碰真实材料）
+    import base64 as b64mod
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import unquote
+    store = {}   # path -> bytes
+    msgs = {}
+    class Mock(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+        def _json(self, obj, code=200):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+        def _path(self):
+            from urllib.parse import urlparse
+            return unquote(urlparse(self.path).path)
+        def do_GET(self):
+            path = self._path()
+            if "/git/trees/" in path:
+                return self._json({"tree": [{"path": k, "type": "blob",
+                                             "size": len(v), "sha": "s" + k}
+                                            for k, v in store.items()]})
+            if "/commits" in path:
+                from urllib.parse import urlparse, parse_qs
+                q = parse_qs(urlparse(self.path).query)
+                fp = (q.get("path") or [""])[0]
+                return self._json([{"commit": {"message": msgs.get(fp, ""),
+                                                "author": {"date": "2027-01-02T08:00:00Z"}}}])
+            if "/contents" in path:
+                rel = path.split("/contents", 1)[1].strip("/")
+                if rel in store:
+                    if "raw" in (self.headers.get("Accept") or ""):
+                        body = store[rel]
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers(); self.wfile.write(body); return
+                    return self._json({"name": rel.rsplit("/", 1)[-1], "path": rel,
+                                       "type": "file", "size": len(store[rel]),
+                                       "sha": "s" + rel})
+                prefix = (rel + "/") if rel else ""
+                names = {}
+                for k in store:
+                    if k.startswith(prefix):
+                        rest = k[len(prefix):]
+                        first = rest.split("/")[0]
+                        names[first] = "dir" if "/" in rest else "file"
+                if not names and rel:
+                    return self._json({"message": "Not Found"}, 404)
+                return self._json([{"name": n, "path": prefix + n, "type": t,
+                                    "size": len(store.get(prefix + n, b"")),
+                                    "sha": "s" + prefix + n}
+                                   for n, t in sorted(names.items())])
+            return self._json({"message": "Not Found"}, 404)
+        def do_PUT(self):
+            rel = self._path().split("/contents", 1)[1].strip("/")
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            store[rel] = b64mod.b64decode(data["content"])
+            msgs[rel] = data.get("message", "")
+            return self._json({"content": {"path": rel}}, 201)
+        def do_DELETE(self):
+            rel = self._path().split("/contents", 1)[1].strip("/")
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            store.pop(rel, None)
+            return self._json({"commit": {}})
+    mock = ThreadingHTTPServer(("127.0.0.1", 0), Mock)
+    threading.Thread(target=mock.serve_forever, daemon=True).start()
+    orig_base = server.MATERIALS_API_BASE
+    server.MATERIALS_API_BASE = f"http://127.0.0.1:{mock.server_address[1]}"
+    try:
+        # 无令牌引导
+        server.save_config(clear_materials=True)
+        assert not server.materials_config_public()["configured"]
+        try:
+            server.materials_list("")
+            raise AssertionError("无令牌应报错引导")
+        except ValueError as e:
+            assert "令牌" in str(e)
+        server.save_config(materials_token="test-token-1234",
+                           materials_repo="lsy959697/progress-materials")
+        pub = server.materials_config_public()
+        assert pub["configured"] and pub["token_tail"] == "1234"
+        assert "test-token" not in json.dumps(pub), "令牌不得回显"
+        user = {"name": "测试员工"}
+        for d in server.MATERIALS_PRESET_DIRS:
+            server.materials_mkdir(d, user)
+        root = server.materials_list("")
+        assert {e["name"] for e in root["entries"]} >= {"中卫", "检验"}, root
+        up = server.materials_upload("中卫", "结算包.zip",
+                                     b64mod.b64encode(b"hello").decode(), user)
+        assert up["ok"]
+        conflict = server.materials_upload("中卫", "结算包.zip",
+                                           b64mod.b64encode(b"x").decode(), user)
+        assert conflict.get("conflict"), "重名应先确认覆盖"
+        server.materials_upload("中卫", "结算包.zip",
+                                b64mod.b64encode(b"world!").decode(), user,
+                                overwrite=True)
+        lst = server.materials_list("中卫")
+        assert lst["entries"][0]["name"] == "结算包.zip"
+        assert lst["entries"][0]["uploader"] == "测试员工", lst
+        assert lst["entries"][0]["updated"].startswith("2027-01-02")
+        found = server.materials_search("结算")
+        assert found["entries"] and found["entries"][0]["path"] == "中卫/结算包.zip"
+        fname, raw = server.materials_download("中卫/结算包.zip")
+        assert fname == "结算包.zip" and raw == b"world!"
+        server.materials_rename("中卫/结算包.zip", "中卫/结算包-终版.zip", user)
+        assert "中卫/结算包-终版.zip" in store and "中卫/结算包.zip" not in store
+        server.materials_delete("中卫/结算包-终版.zip", user)
+        assert "中卫/结算包-终版.zip" not in store
+        try:
+            server.materials_upload("", "big.zip",
+                                    b64mod.b64encode(b"0" * (server.MATERIALS_MAX_BYTES + 1)).decode(),
+                                    user)
+            raise AssertionError("超限应报错")
+        except ValueError as e:
+            assert "上限" in str(e)
+    finally:
+        server.MATERIALS_API_BASE = orig_base
+        server.save_config(clear_materials=True)
+        mock.shutdown()
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    for must in ("材料库", "openMaterials", "matUploadFiles", "私有",
+                 "progress-materials", "Git 历史"):
+        assert must in html, f"前端缺 {must}"
+    assert 'data-admin-only onclick="openMaterials' not in html, "材料库全员同权限"
+    return "mock全链路列目录/上传/覆盖确认/搜索/下载/改名/删除/建文件夹/无令牌引导/超限"
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -1093,6 +1223,7 @@ def main():
     check("顶栏固定/快递100查询", t_toolbar_express)
     check("转位只读/程序固定目录", t_translocation_fixed_app)
     check("月历日程提醒/通知中心", t_reminders)
+    check("材料库私有仓库", t_materials)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")
