@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.21"
+VERSION = "1.8.22"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），

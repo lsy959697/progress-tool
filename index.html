@@ -22,7 +22,14 @@ button:hover,.btn:hover{border-color:var(--accent);color:var(--accent)}
 button:active,.btn:active{transform:scale(.97)}
 button:disabled{opacity:.45;cursor:default;transform:none}
 button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.toolbar button{white-space:nowrap}
+/* 顶栏统一：全部入口同高胶囊、同字号、同间距（苹果设计语言） */
+.toolbar button{white-space:nowrap;height:36px;padding:0 16px;font-size:14px;font-weight:500;
+display:inline-flex;align-items:center;gap:6px;border-radius:999px;line-height:1}
+.toolbar button:not(.primary){background:color-mix(in srgb,var(--bg) 72%,transparent);
+border-color:color-mix(in srgb,var(--line) 85%,transparent)}
+.toolbar button:not(.primary):hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.toolbar .bellbtn{padding:0 14px}
+.toolbar h1{font-weight:700}
 .tbgroup{display:flex;gap:8px;align-items:center;flex:none}
 .menuwrap{position:relative;flex:none}
 .menu{position:absolute;top:calc(100% + 8px);right:0;min-width:216px;z-index:65;display:none;padding:6px;
@@ -348,6 +355,14 @@ width:100%;border-radius:12px;padding:9px 13px}
 #qfzCanvas{max-width:100%;max-height:68dvh;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.18)}
 #qfzStampImg{position:absolute;display:none;cursor:grab;touch-action:none;outline:1.5px dashed #ff3b30;outline-offset:2px}
 #qfzStampImg:active{cursor:grabbing}
+.qfzExtraImg{position:absolute;display:none;cursor:grab;touch-action:none;outline:1.5px dashed #007aff;outline-offset:2px}
+.qfzExtraImg:active{cursor:grabbing}
+.qfzextras{display:flex;flex-direction:column;gap:6px}
+.qfzextra{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:14px;padding:6px 10px;font-size:13px}
+ .qfzextra button{padding:3px 11px;font-size:12px;margin-left:auto}
+.qfzGuide{position:absolute;background:#007aff;opacity:.75;pointer-events:none;z-index:5}
+#qfzHandle{position:absolute;width:16px;height:16px;border-radius:50%;background:#ff3b30;
+border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:none;transform:translate(-50%,-50%)}
 .qfzempty{position:absolute;color:var(--muted);text-align:center;line-height:1.8}
 .qfzpagebar{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px;flex-wrap:wrap}
 .qfzctl{display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -467,8 +482,8 @@ width:100%;border-radius:12px;padding:9px 13px}
     <div class="qfzprev">
       <div class="qfzstage" id="qfzStage">
         <canvas id="qfzCanvas"></canvas>
-        <img id="qfzStampImg" alt="" draggable="false">
-        <div class="qfzempty" id="qfzEmpty">上传 PDF 后在这里预览<br>印章可直接拖拽定位</div>
+        <img id="qfzStampImg" alt="" draggable="false"><div id="qfzHandle" title="拖动缩放印章"></div>
+        <div class="qfzempty" id="qfzEmpty">上传 PDF 后在这里预览<br>印章直接拖动：拖到页边自动骑缝，拖到页内单页章，红点手柄缩放</div>
       </div>
       <div class="qfzpagebar">
         <button onclick="qfzPage(-1)">‹ 上一页</button>
@@ -511,6 +526,10 @@ width:100%;border-radius:12px;padding:9px 13px}
         <button data-v="180" onclick="qfzSetRot(180)">180°</button>
         <button data-v="270" onclick="qfzSetRot(270)">270°</button>
       </div>
+      <div class="step">单页加盖完整章（与骑缝章叠加，互不跳过）</div>
+      <button onclick="qfzAddExtra()">＋ 本页加盖一枚完整章</button>
+      <div class="qfzextras" id="qfzExtras"></div>
+      <p class="muted">骑缝章照常跨页分段，单独一页再盖的完整章叠加在同一页；预览里蓝框章可拖拽定位。</p>
       <p class="err" id="qfzErr"></p>
       <button class="primary" id="qfzExportBtn" style="width:100%;padding:12px" onclick="qfzExport()">导出盖章 PDF</button>
       <p class="muted">预览与导出共用同一套定位/切分计算，预览看到的就是导出结果。坐标兜底：拖拽后位置按相对比例保存，混排页面自动适配。</p>
@@ -1957,7 +1976,7 @@ checkAuth().then(ok=>{if(ok)return load()}).catch(e=>{
   `<p class="err" style="padding:20px">加载失败：${esc(e.message)}</p>`)});
 /* ---- 骑缝章（浏览器本地处理，文件不上传；预览=导出同一套定位/切分） ---- */
 const QFZ={pdfBytes:null,pdfName:"",doc:null,total:0,page:1,mode:"seam",pos:"mr",cx:.5,cy:.5,rot:0,
-  stampCanvas:null,pageSizes:[],libsLoaded:false};
+  stampCanvas:null,pageSizes:[],libsLoaded:false,extras:[]};
 const QFZ_POS=[["tl","左上"],["tc","上"],["tr","右上"],["ml","左"],["mc","中"],["mr","右"],["bl","左下"],["bc","下"],["br","右下"]];
 function qfzErr(m){$("qfzErr").textContent=m||""}
 async function qfzLoadLibs(){
@@ -1971,7 +1990,7 @@ async function openQfz(){
   const g=$("qfz9");
   if(!g.children.length)g.innerHTML=QFZ_POS.map(([v,t])=>`<button data-v="${v}" class="${v===QFZ.pos?"on":""}" onclick="qfzSetPos('${v}')">${t}</button>`).join("");
   try{await qfzLoadLibs()}catch(e){qfzErr(e.message)}
-  qfzRender();}
+  qfzRenderExtras();qfzRender();}
 function qfzSetMode(v){QFZ.mode=v;document.querySelectorAll("#qfzMode button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));qfzRender()}
 function qfzSetPos(v){QFZ.pos=v;document.querySelectorAll("#qfz9 button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));qfzRender()}
 function qfzSetRot(v){QFZ.rot=v;document.querySelectorAll("#qfzRot button").forEach(b=>b.classList.toggle("on",+b.dataset.v===v));qfzPrepareStamp()}
@@ -2004,7 +2023,22 @@ function qfzResolved(){
       seam_index:0,seam_count:1});}
   const seam=out.filter(r=>r.mode==="seam");
   seam.forEach((r,i)=>{r.seam_index=i;r.seam_count=seam.length});
+  // 单页完整章叠加层：不进骑缝分组、不替换主层，同页共存
+  out.forEach(r=>{r.extras=QFZ.extras.filter(e=>e.page===r.page_no).map(e=>({
+    page_no:r.page_no,mode:"full",source:"单页加盖",position:"custom",
+    cx:e.cx,cy:e.cy,dx:0,dy:0,width:e.width||r.width,margin:r.margin,
+    seam_index:0,seam_count:1}))});
   return out;}
+function qfzAddExtra(){
+  if(!QFZ.doc){qfzErr("先选择 PDF");return}
+  QFZ.extras.push({page:QFZ.page,cx:.78,cy:.74,width:+$("qfzWidth").value||140});
+  qfzRenderExtras();qfzRender();}
+function qfzDelExtra(i){QFZ.extras.splice(i,1);qfzRenderExtras();qfzRender()}
+function qfzRenderExtras(){
+  const box=$("qfzExtras");if(!box)return;
+  box.innerHTML=QFZ.extras.map((e,i)=>
+    `<div class="qfzextra"><span>第 ${e.page} 页 · 完整章</span><button onclick="qfzDelExtra(${i})">删除</button></div>`).join("")
+    ||'<p class="muted" style="margin:0">暂无单页加盖</p>';}
 function qfzPlacement(pw,ph,rp,aspect){
   // 与 core.compute_placement 一致（视觉坐标，左上原点 pt）
   let sw=rp.width,sh=sw*aspect;const m=rp.margin,pos=rp.position;
@@ -2035,7 +2069,7 @@ async function qfzLoadPdf(input){
   try{await qfzLoadLibs();qfzErr("");
     QFZ.pdfBytes=new Uint8Array(await f.arrayBuffer());QFZ.pdfName=f.name;
     QFZ.doc=await pdfjsLib.getDocument({data:QFZ.pdfBytes.slice()}).promise;
-    QFZ.total=QFZ.doc.numPages;QFZ.page=1;QFZ.pageSizes=[];
+    QFZ.total=QFZ.doc.numPages;QFZ.page=1;QFZ.pageSizes=[];QFZ.extras=[];qfzRenderExtras();
     for(let i=1;i<=QFZ.total;i++){const pg=await QFZ.doc.getPage(i);const vp=pg.getViewport({scale:1});
       QFZ.pageSizes.push([vp.width,vp.height]);}
     qfzFileInfo();qfzRender();
@@ -2079,6 +2113,31 @@ function qfzPrepareStamp(){
     x3.rotate(QFZ.rot*Math.PI/180);if($("qfzMirror").checked)x3.scale(-1,1);
     x3.drawImage(c,-c.width/2,-c.height/2);c=c3;}
   QFZ.stampCanvas=c;qfzRender();}
+function qfzSnapDrag(cx,cy,wr,hr){
+  // 与骑缝章 Pro core.snap_drag 同逻辑：中心吸附、贴边骑缝、页内完整章
+  const snap=.02,guides=[];
+  if(Math.abs(cx-.5)<=snap){cx=.5;guides.push("center-x")}
+  if(Math.abs(cy-.5)<=snap){cy=.5;guides.push("center-y")}
+  let edge=null;
+  if(cx+wr/2>=1-snap*2){edge="mr";guides.push("edge-right")}
+  else if(cx-wr/2<=snap*2){edge="ml";guides.push("edge-left")}
+  else if(cy+hr/2>=1-snap*2){edge="bc";guides.push("edge-bottom")}
+  else if(cy-hr/2<=snap*2){edge="tc";guides.push("edge-top")}
+  return{cx:Math.min(1,Math.max(0,cx)),cy:Math.min(1,Math.max(0,cy)),guides,edge,
+    mode:edge?"seam":"full"};}
+function qfzShowGuides(guides){
+  const stage=$("qfzStage"),canvas=$("qfzCanvas");
+  stage.querySelectorAll(".qfzGuide").forEach(el=>el.remove());
+  if(!guides||!guides.length)return;
+  const cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
+  const mk=(x,y,w,h)=>{const d=document.createElement("div");d.className="qfzGuide";
+    d.style.cssText=`left:${x}px;top:${y}px;width:${w}px;height:${h}px`;stage.appendChild(d)};
+  if(guides.includes("center-x"))mk(cr.left-sr.left+cr.width/2,cr.top-sr.top,1,cr.height);
+  if(guides.includes("center-y"))mk(cr.left-sr.left,cr.top-sr.top+cr.height/2,cr.width,1);
+  if(guides.includes("edge-right"))mk(cr.left-sr.left+cr.width-1,cr.top-sr.top,2,cr.height);
+  if(guides.includes("edge-left"))mk(cr.left-sr.left,cr.top-sr.top,2,cr.height);
+  if(guides.includes("edge-bottom"))mk(cr.left-sr.left,cr.top-sr.top+cr.height-1,cr.width,2);
+  if(guides.includes("edge-top"))mk(cr.left-sr.left,cr.top-sr.top,cr.width,2);}
 async function qfzRender(){
   const info=$("qfzPageInfo"),badge=$("qfzBadge"),img=$("qfzStampImg"),empty=$("qfzEmpty");
   if(!QFZ.doc){info.textContent="未打开 PDF";img.style.display="none";empty.style.display="block";return}
@@ -2093,39 +2152,101 @@ async function qfzRender(){
   await page.render({canvasContext:canvas.getContext("2d"),viewport:vp}).promise;
   let rp;
   try{rp=qfzResolved()[QFZ.page-1];qfzErr("")}catch(e){qfzErr(e.message);img.style.display="none";return}
-  badge.textContent=rp.mode==="none"?`本页不盖章（${rp.source}）`
+  badge.textContent=(rp.mode==="none"?`本页不盖章（${rp.source}）`
     :rp.mode==="seam"&&rp.seam_count>1?`骑缝第 ${rp.seam_index+1}/${rp.seam_count} 段`
-    :rp.mode==="seam"?"骑缝章":"完整章";
-  if(rp.mode==="none"||!QFZ.stampCanvas){img.style.display="none";return}
+    :rp.mode==="seam"?"骑缝章":"完整章")
+    +(rp.extras&&rp.extras.length?` + 叠加完整章×${rp.extras.length}`:"");
+  QFZ._scale=scale;QFZ._vp=[vp1.width,vp1.height];
+  stage.querySelectorAll(".qfzExtraImg").forEach(el=>el.remove());
+  if(!QFZ.stampCanvas){img.style.display="none";return}
   const aspect=QFZ.stampCanvas.height/QFZ.stampCanvas.width;
-  const pl=qfzPlacement(vp1.width,vp1.height,rp,aspect);
-  const slice=qfzSliceCanvas(rp);
-  img.src=slice.toDataURL("image/png");
   const cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
-  img.style.display="block";
-  img.style.left=(cr.left-sr.left+pl.x0*scale)+"px";
-  img.style.top=(cr.top-sr.top+pl.y0*scale)+"px";
-  img.style.width=((pl.x1-pl.x0)*scale)+"px";
-  img.style.height=((pl.y1-pl.y0)*scale)+"px";
-  QFZ._scale=scale;QFZ._vp=[vp1.width,vp1.height];}
+  const place=(el,layer)=>{
+    const pl=qfzPlacement(vp1.width,vp1.height,layer,aspect);
+    el.src=qfzSliceCanvas(layer).toDataURL("image/png");
+    el.style.display="block";
+    el.style.left=(cr.left-sr.left+pl.x0*scale)+"px";
+    el.style.top=(cr.top-sr.top+pl.y0*scale)+"px";
+    el.style.width=((pl.x1-pl.x0)*scale)+"px";
+    el.style.height=((pl.y1-pl.y0)*scale)+"px";};
+  if(rp.mode!=="none")place(img,rp);else img.style.display="none";
+  const hd=$("qfzHandle");
+  if(rp.mode!=="none"){hd.style.display="block";
+    hd.style.left=(parseFloat(img.style.left)+parseFloat(img.style.width))+"px";
+    hd.style.top=(parseFloat(img.style.top)+parseFloat(img.style.height))+"px";}
+  else hd.style.display="none";
+  (rp.extras||[]).forEach(layer=>{
+    const el=document.createElement("img");el.className="qfzExtraImg";el.draggable=false;
+    const idx=QFZ.extras.findIndex(e=>e.page===QFZ.page&&Math.abs(e.cx-layer.cx)<1e-9&&Math.abs(e.cy-layer.cy)<1e-9);
+    el.dataset.extraIdx=idx;stage.appendChild(el);place(el,layer);
+    qfzDragExtra(el);});}
+function qfzDragExtra(el){
+  el.addEventListener("pointerdown",ev=>{
+    ev.preventDefault();const sx=ev.clientX,sy=ev.clientY;
+    const l0=parseFloat(el.style.left),t0=parseFloat(el.style.top);
+    const move=e=>{el.style.left=(l0+e.clientX-sx)+"px";el.style.top=(t0+e.clientY-sy)+"px";
+      const canvas=$("qfzCanvas"),stage=$("qfzStage");
+      const cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
+      const cx=(parseFloat(el.style.left)+el.offsetWidth/2-(cr.left-sr.left))/cr.width;
+      const cy=(parseFloat(el.style.top)+el.offsetHeight/2-(cr.top-sr.top))/cr.height;
+      qfzShowGuides(qfzSnapDrag(cx,cy,el.offsetWidth/cr.width,el.offsetHeight/cr.height).guides);};
+    const up=()=>{
+      document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);
+      qfzShowGuides([]);
+      const canvas=$("qfzCanvas"),stage=$("qfzStage");
+      const cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
+      const i=+el.dataset.extraIdx;
+      if(QFZ.extras[i]){
+        const snap=qfzSnapDrag((parseFloat(el.style.left)+el.offsetWidth/2-(cr.left-sr.left))/cr.width,
+          (parseFloat(el.style.top)+el.offsetHeight/2-(cr.top-sr.top))/cr.height,
+          el.offsetWidth/cr.width,el.offsetHeight/cr.height);
+        QFZ.extras[i].cx=snap.cx;QFZ.extras[i].cy=snap.cy;}
+      qfzRender();};
+    document.addEventListener("pointermove",move);document.addEventListener("pointerup",up);});}
 function qfzPage(d){if(!QFZ.doc)return;QFZ.page=Math.min(QFZ.total,Math.max(1,QFZ.page+d));qfzRender()}
-/* 拖拽定位：松手写回相对比例（custom），与原 Pro 一致 */
+/* 拖动定位（e签宝式）：拖到页边吸附骑缝切分，拖到页内单页完整章；
+   中心/页边辅助线吸附，红点手柄缩放，松手保存，预览即导出 */
 (function(){
   const img=document.getElementById("qfzStampImg");if(!img)return;
+  const ratioOf=el=>{
+    const canvas=$("qfzCanvas"),stage=$("qfzStage");
+    const cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
+    return{cx:(parseFloat(el.style.left)+el.offsetWidth/2-(cr.left-sr.left))/cr.width,
+      cy:(parseFloat(el.style.top)+el.offsetHeight/2-(cr.top-sr.top))/cr.height,
+      wr:el.offsetWidth/cr.width,hr:el.offsetHeight/cr.height};};
   img.addEventListener("pointerdown",ev=>{
     ev.preventDefault();const sx=ev.clientX,sy=ev.clientY;
     const l0=parseFloat(img.style.left),t0=parseFloat(img.style.top);
-    const move=e=>{img.style.left=(l0+e.clientX-sx)+"px";img.style.top=(t0+e.clientY-sy)+"px"};
+    const move=e=>{img.style.left=(l0+e.clientX-sx)+"px";img.style.top=(t0+e.clientY-sy)+"px";
+      const hd=$("qfzHandle");hd.style.left=(parseFloat(img.style.left)+img.offsetWidth)+"px";
+      hd.style.top=(parseFloat(img.style.top)+img.offsetHeight)+"px";
+      const r=ratioOf(img);qfzShowGuides(qfzSnapDrag(r.cx,r.cy,r.wr,r.hr).guides);};
+    const up=()=>{
+      document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);
+      qfzShowGuides([]);
+      const r=ratioOf(img),snap=qfzSnapDrag(r.cx,r.cy,r.wr,r.hr);
+      if(snap.edge){QFZ.pos=snap.edge;qfzSetMode("seam");
+        document.querySelectorAll("#qfz9 button").forEach(b=>b.classList.toggle("on",b.dataset.v===snap.edge));}
+      else{QFZ.cx=snap.cx;QFZ.cy=snap.cy;QFZ.pos="custom";
+        document.querySelectorAll("#qfz9 button").forEach(b=>b.classList.remove("on"));
+        if(QFZ.mode==="seam")qfzSetMode("full");else qfzRender();}
+      toast(snap.edge?"已吸附页边：骑缝章跨页切分":"已定位页内：单页完整章");};
+    document.addEventListener("pointermove",move);document.addEventListener("pointerup",up);});
+  const hd=document.getElementById("qfzHandle");
+  hd.addEventListener("pointerdown",ev=>{
+    ev.preventDefault();ev.stopPropagation();
+    const sx=ev.clientX,w0=img.offsetWidth,scale=QFZ._scale||1;
+    const rp=qfzResolved()[QFZ.page-1];
+    const move=e=>{const nw=Math.max(24,w0+e.clientX-sx);
+      img.style.width=nw+"px";img.style.height=(nw*img.naturalHeight/Math.max(img.naturalWidth,1))+"px";
+      hd.style.left=(parseFloat(img.style.left)+nw)+"px";
+      hd.style.top=(parseFloat(img.style.top)+parseFloat(img.style.height))+"px";};
     const up=e=>{
       document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);
-      const canvas=$("qfzCanvas"),stage=$("qfzStage");
-      const cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
-      const cx=(parseFloat(img.style.left)+img.offsetWidth/2-(cr.left-sr.left))/cr.width;
-      const cy=(parseFloat(img.style.top)+img.offsetHeight/2-(cr.top-sr.top))/cr.height;
-      QFZ.cx=Math.min(1,Math.max(0,cx));QFZ.cy=Math.min(1,Math.max(0,cy));
-      QFZ.pos="custom";
-      document.querySelectorAll("#qfz9 button").forEach(b=>b.classList.remove("on"));
-      qfzRender();};
+      let wpt=img.offsetWidth/scale;
+      if(rp&&rp.mode==="seam")wpt*=rp.seam_count;  // 段宽换算回整章宽
+      $("qfzWidth").value=Math.max(30,Math.round(wpt));qfzRender();
+      toast("印章宽度 "+Math.max(30,Math.round(wpt))+"pt");};
     document.addEventListener("pointermove",move);document.addEventListener("pointerup",up);});
 })();
 async function qfzExport(){
@@ -2139,15 +2260,17 @@ async function qfzExport(){
     const resolved=qfzResolved();let stamped=0;
     const aspect=QFZ.stampCanvas.height/QFZ.stampCanvas.width;
     for(const rp of resolved){
-      if(rp.mode==="none")continue;
+      const layers=[...(rp.mode!=="none"?[rp]:[]),...(rp.extras||[])];
+      if(!layers.length)continue;
       const page=doc.getPage(rp.page_no-1);
       const {width:pw,height:ph}=page.getSize();
-      const pl=qfzPlacement(pw,ph,rp,aspect);
-      const slice=qfzSliceCanvas(rp);
-      const png=await new Promise(res=>slice.toBlob(async b=>res(new Uint8Array(await b.arrayBuffer())),"image/png"));
-      const embedded=await doc.embedPng(png);
-      // pdf-lib 原点左下，视觉坐标左上换算
-      page.drawImage(embedded,{x:pl.x0,y:ph-pl.y1,width:pl.x1-pl.x0,height:pl.y1-pl.y0});
+      for(const layer of layers){  // 骑缝段 + 单页完整章叠加导出
+        const pl=qfzPlacement(pw,ph,layer,aspect);
+        const slice=qfzSliceCanvas(layer);
+        const png=await new Promise(res=>slice.toBlob(async b=>res(new Uint8Array(await b.arrayBuffer())),"image/png"));
+        const embedded=await doc.embedPng(png);
+        // pdf-lib 原点左下，视觉坐标左上换算
+        page.drawImage(embedded,{x:pl.x0,y:ph-pl.y1,width:pl.x1-pl.x0,height:pl.y1-pl.y0});}
       stamped++;}
     const bytes=await doc.save();
     const a=document.createElement("a");

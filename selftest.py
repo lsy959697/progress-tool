@@ -796,6 +796,10 @@ def t_toolbar_express():
     assert "openQfz" in html and 'id="qfzModal"' in html and "骑缝章" in tb
     for must in ("qfzPlacement","qfzSliceCanvas","qfzExport","qfzParsePages","vendor-js/pdf-lib.min.js","vendor-js/pdf.min.js","本地处理"):
         assert must in html, f"骑缝章缺 {must}"
+    # 骑缝+单页叠加 / 拖动定位 / 顶栏统一
+    for must in ("qfzAddExtra","qfzExtras","叠加完整章","qfzSnapDrag","qfzShowGuides",
+                 "qfzHandle","已吸附页边","单页完整章",".toolbar button{white-space:nowrap;height:36px"):
+        assert must in html, f"骑缝叠加/拖动/顶栏缺 {must}"
     for lib in ("pdf-lib.min.js","pdf.min.js","pdf.worker.min.js"):
         assert (BASE/"vendor-js"/lib).exists() and (BASE/"vendor-js"/lib).stat().st_size>100000
     # 无 key 兜底

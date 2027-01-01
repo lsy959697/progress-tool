@@ -1,5 +1,5 @@
 {
-  "version": "1.8.21",
+  "version": "1.8.22",
   "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
-  "notes": "快递查询收进顶部浮层两卡一排；新增骑缝章入口本地盖章导出"
+  "notes": "骑缝章与单页章叠加共存不跳页；拖动定位页边骑缝/页内单页/手柄缩放/吸附辅助线；顶栏统一"
 }
