@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.20"
+VERSION = "1.8.21"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -2663,6 +2663,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            elif path.startswith("/vendor-js/"):
+                user = self.require_user()
+                if not user:
+                    return
+                name = path.rsplit("/", 1)[-1]
+                if name not in ("pdf-lib.min.js", "pdf.min.js", "pdf.worker.min.js"):
+                    self.send_json({"error": "not found"}, 404); return
+                body = (BASE / "vendor-js" / name).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "private, max-age=86400")
                 self.end_headers(); self.wfile.write(body)
             elif path == "/api/auth/status":
                 with db() as c:

@@ -1,5 +1,5 @@
 {
-  "version": "1.8.20",
+  "version": "1.8.21",
   "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
-  "notes": "快递查询取消卡片收进顶部菜单浮层，首页两卡一排可拖宽拖高"
+  "notes": "快递查询收进顶部浮层两卡一排；新增骑缝章入口本地盖章导出"
 }

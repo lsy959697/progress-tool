@@ -792,6 +792,12 @@ def t_toolbar_express():
     assert "container-type:inline-size" in html and "@container (max-width:420px)" in html
     assert "@container (max-width:330px)" in html  # 拖窄时 KPI/月历/快递卡内自适应
     assert "phone_tail" in html and "exHistory" in html  # 历史只存后四位
+    # 骑缝章入口：顶栏按钮/浮层/本地库 vendor/九宫格/拖拽/导出
+    assert "openQfz" in html and 'id="qfzModal"' in html and "骑缝章" in tb
+    for must in ("qfzPlacement","qfzSliceCanvas","qfzExport","qfzParsePages","vendor-js/pdf-lib.min.js","vendor-js/pdf.min.js","本地处理"):
+        assert must in html, f"骑缝章缺 {must}"
+    for lib in ("pdf-lib.min.js","pdf.min.js","pdf.worker.min.js"):
+        assert (BASE/"vendor-js"/lib).exists() and (BASE/"vendor-js"/lib).stat().st_size>100000
     # 无 key 兜底
     server.save_config(clear_kuaidi=True)
     r = server.query_express("SF1234567890", "13800001234")
