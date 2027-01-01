@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.13"
+VERSION = "1.8.14"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -1890,10 +1890,20 @@ KUAIDI_COMPANIES = {
     "zhaijisong": "宅急送", "tiantian": "天天快递", "suning": "苏宁物流",
     "cainiao": "菜鸟速递", "fengwang": "丰网速运", "chinasf": "顺丰快运",
 }
+# 状态码按快递100官方实时查询文档（2026-12-05 更新）state 值表；
+# 含 resultv2 高级状态值，接口不传 resultv2 时返回基础值。
 KUAIDI_STATE = {"0": "在途", "1": "已揽收", "2": "疑难件", "3": "已签收",
-                "4": "退签", "5": "派送中", "6": "退回中", "7": "转投",
-                "8": "清关中", "9": "拒签", "10": "待揽收", "11": "派送异常",
-                "12": "已退回", "13": "已签收（代签）", "14": "已拒收"}
+                "4": "已退回", "5": "派送中", "6": "退回中", "7": "转投",
+                "8": "清关中", "10": "待清关", "11": "清关中", "12": "已清关",
+                "13": "清关异常", "14": "拒签",
+                "101": "已下单", "102": "待揽收", "103": "已揽收",
+                "201": "派送超时", "202": "长时间未更新", "203": "拒收待确认",
+                "204": "派送异常", "205": "柜/驿站超时未取", "206": "无法联系收件人",
+                "207": "超出派送范围", "208": "滞留网点", "209": "快件破损",
+                "210": "已取消", "301": "本人签收", "302": "异常后签收",
+                "303": "他人代签", "304": "柜/驿站签收", "401": "已取消",
+                "501": "已投柜/驿站", "1001": "到达派送城市",
+                "1002": "干线运输", "1003": "转寄"}
 # 单号前缀本地猜测（仅无 key 兜底/识别失败时提示，以快递100识别为准）
 KUAIDI_PREFIX = [("SF", "shunfeng"), ("YT", "yuantong"), ("YD", "yunda"),
                  ("JT", "jtexpress"), ("JD", "jd"), ("EMS", "ems"),
@@ -1998,16 +2008,21 @@ def query_express(num, phone="", com=""):
                            "点下方按钮打开快递100官网查询（顺丰等需填手机号后四位）。"
                            "配置后即可在工具内直接看状态和轨迹。"}
     # 自动识别快递公司（官方智能识别接口）
+    auto_err = ""
     if not com:
         try:
             auto = _kuaidi_http("https://www.kuaidi100.com/autonumber/auto?"
                                 + urlencode({"num": num, "key": key}))
             if isinstance(auto, list) and auto and isinstance(auto[0], dict):
                 com = str(auto[0].get("comCode") or "").lower()
+            elif isinstance(auto, dict) and auto.get("result") is False:
+                # 官方错误形态 {result:false, returnCode:601, message:key过期}
+                auto_err = str(auto.get("message") or "")
         except Exception:
             com = ""
     if not com:
-        raise ValueError("没识别出快递公司，请在弹窗里手动选择公司后重试")
+        extra = f"（智能识别返回：{auto_err}，请检查快递100 key/额度）" if auto_err else ""
+        raise ValueError(f"没识别出快递公司{extra}，请手动选择公司后重试")
     if com in ("shunfeng", "chinasf", "zhongtong") and not phone_tail:
         raise ValueError(f"{KUAIDI_COMPANIES.get(com, com)}查询必须填收/寄件人手机号（至少后四位）")
     param_obj = {"com": com, "num": num}
@@ -2023,14 +2038,26 @@ def query_express(num, phone="", com=""):
     except Exception as e:
         raise ValueError(f"连接快递100失败（网络/超时）：{getattr(e, 'reason', e)}，"
                          "可点官网查询兜底")
-    if isinstance(data, dict) and str(data.get("status")) not in ("200", "1", "") \
-            and not data.get("data"):
+    # 官方失败形态 {result:false, returnCode:"400", message:"授权信息错误"}（无 status 字段，
+    # 2027-01-01 假 key 实测）；成功形态 status/returnCode=200 且带 data。
+    if isinstance(data, dict) and not data.get("data") and (
+            data.get("result") is False
+            or str(data.get("returnCode") or data.get("status") or "") not in ("200", "1", "")):
         msg = str(data.get("message") or "查询失败")
-        code = str(data.get("status") or data.get("returnCode") or "")
-        hint = ""
-        if code == "408" or "验证码" in msg or "电话" in msg:
+        code = str(data.get("returnCode") or data.get("status") or "")
+        hints = {"400": "（请检查快递100 customer/key 配置）",
+                 "401": "（快递公司编码不对，请手动选择公司）",
+                 "408": "（顺丰/中通请核对手机号后四位）",
+                 "500": "（暂无物流信息，核对公司和单号，或稍后再查）",
+                 "501": "（请求格式错误）",
+                 "502": "（快递100服务器忙，稍后再查）",
+                 "503": "（签名校验失败，请检查快递100 customer/key 配置）",
+                 "504": "（查询太频繁，请降低频率后再查）",
+                 "601": "（key 已过期或额度不足，请到快递100充值/续费）"}
+        hint = hints.get(code, "")
+        if not hint and ("验证码" in msg or "电话" in msg):
             hint = "（顺丰/中通请核对手机号后四位）"
-        elif code in ("401", "403", "503") or "签名" in msg or "授权" in msg:
+        elif not hint and ("签名" in msg or "授权" in msg):
             hint = "（请检查快递100 customer/key 配置）"
         raise ValueError(f"快递100：{msg}{hint}。也可打开官网查询兜底")
     result = parse_kuaidi_response(data, num, com)

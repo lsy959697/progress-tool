@@ -1,1 +1,1 @@
-{"version": "1.8.13", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "统计区只保留按分类大柱状图；快递查询卡移到月历下方（单号+手机尾号工具内直查）；页面宽度自适应，窄屏上下堆叠"}
+{"version": "1.8.14", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "快递查询状态码映射按快递100官方文档修正（待清关/已清关/已退回/拒签等），错误提示按官方错误码细化（授权/电话/无结果/签名/额度）"}

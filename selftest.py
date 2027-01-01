@@ -807,6 +807,27 @@ def t_toolbar_express():
         raise AssertionError("顺丰无手机号应报错")
     except ValueError as e:
         assert "手机号" in str(e)
+    # 官方失败形态 {result:false, returnCode, message}（无 status）必须报错不误报成功
+    for code, msg, frag in [("400", "授权信息错误", "customer/key"),
+                            ("408", "验证码错误", "后四位"),
+                            ("500", "暂无结果", "暂无物流信息"),
+                            ("503", "验证签名失败", "签名"),
+                            ("601", "key过期", "额度")]:
+        server._kuaidi_http = lambda u, form=None, timeout=20, c=code, m=msg: {
+            "result": False, "returnCode": c, "message": m}
+        try:
+            server.query_express("SF1234567890", "1234")
+            raise AssertionError(f"returnCode {code} 应报错")
+        except ValueError as e:
+            assert frag in str(e), (code, e)
+        finally:
+            server._kuaidi_http = orig
+    # 状态码映射按官方文档（10待清关/12已清关/4已退回/14拒签/304柜签收）
+    for state, text in [("4", "已退回"), ("10", "待清关"), ("12", "已清关"),
+                        ("14", "拒签"), ("304", "柜/驿站签收"), ("501", "已投柜/驿站")]:
+        assert server.parse_kuaidi_response(
+            {"status": "200", "state": state, "com": "yuantong", "data": []},
+            "YT1", "yuantong")["status_text"] == text, state
     server.save_config(clear_kuaidi=True)
     return "顶栏静态/快递卡月历下方/无key兜底/mock轨迹状态/签名+后四位/历史只存尾号"
 
