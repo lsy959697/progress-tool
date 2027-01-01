@@ -26,19 +26,27 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{color:#fff;opacity:.9}
 main{max-width:1480px;margin:0 auto;padding:4px 16px 60px}
-.dash{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:12px;margin:14px 0;align-items:start}
-.sidecol{display:grid;gap:12px;min-width:0}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:16px 18px}
-.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
-.kpi{border:1px solid var(--line);border-radius:18px;padding:11px 13px;background:color-mix(in srgb,var(--bg) 55%,transparent);min-width:0}
-.kpi b{font-size:27px;display:block;line-height:1.1}
-.kpi span{color:var(--muted);font-size:12.5px;white-space:nowrap}
+/* 顶部三卡一排：数据统计 / 月历 / 快递查询，等高对齐（内容层不透明，玻璃只在悬浮层） */
+.dash{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,.92fr) minmax(300px,.92fr);
+gap:14px;margin:14px 0;align-items:stretch}
+.panel{background:var(--card);border:1px solid color-mix(in srgb,var(--line) 80%,transparent);
+border-radius:28px;padding:20px;display:flex;flex-direction:column;min-width:0;height:100%;
+box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.05)}
+.cardhead{display:flex;align-items:baseline;gap:8px;margin-bottom:14px}
+.cardhead h3{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em}
+.cardhead .sub{margin-left:auto;color:var(--muted);font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.kpi{border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:20px;padding:12px 13px;
+background:color-mix(in srgb,var(--bg) 62%,transparent);min-width:0}
+.kpi b{font-size:26px;display:block;line-height:1.12;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.kpi span{color:var(--muted);font-size:12px;white-space:nowrap}
 .kpi.warn b{color:#b54708}.kpi.bad b{color:var(--redtext)}.kpi.good b{color:var(--green)}
 .kpi .bar{height:5px;border-radius:99px;background:var(--line);margin-top:7px;overflow:hidden}
 .kpi .bar i{display:block;height:100%;background:var(--green);border-radius:99px}
-.distgrid{margin-top:16px}
+.distgrid{margin-top:18px;flex:1;display:flex;flex-direction:column}
+.dist.big{flex:1;display:flex;flex-direction:column;justify-content:space-evenly}
 .dist.big h4{font-size:15px;color:var(--text);margin-bottom:10px}
-.dist.big .drow{grid-template-columns:minmax(76px,auto) 1fr 40px;gap:12px;font-size:15px;padding:6px 6px}
+.dist.big .drow{grid-template-columns:minmax(76px,auto) 1fr 40px;gap:12px;font-size:15px;padding:7px 8px;border-radius:12px}
 .dist.big .drow .track{height:12px}
 .dist h4{margin:0 0 8px;font-size:13px;color:var(--muted);font-weight:600}
 .drow{display:grid;grid-template-columns:minmax(52px,auto) 1fr 30px;gap:8px;align-items:center;
@@ -48,13 +56,13 @@ font-size:13px;padding:2.5px 4px;border-radius:8px;cursor:pointer}
 .drow .track i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .drow .n{text-align:right;font-weight:600}
 .drow .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.monthline{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.monthline{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
 .monthline .pill{font-size:13px;padding:4px 13px}
 .calhead{display:flex;align-items:center;gap:6px}
-.calhead .ym{font-size:17px;font-weight:700;margin-right:auto}
+.calhead .ym{font-size:17px;font-weight:700;margin-right:auto;letter-spacing:.01em}
 .calhead button{padding:4px 12px;font-size:15px}
 .calclock{color:var(--muted);font-size:13px;margin:3px 0 10px;font-variant-numeric:tabular-nums}
-.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center;flex:1;align-content:space-between}
 .calgrid .wd{color:var(--muted);font-size:12px;padding:3px 0}
 .calday{position:relative;border:1px solid transparent;background:transparent;border-radius:12px;
 padding:6px 0 9px;font-size:14px;line-height:1.15;color:var(--text)}
@@ -66,7 +74,7 @@ padding:6px 0 9px;font-size:14px;line-height:1.15;color:var(--text)}
 .calday.sel .dot{background:#fff}
 .calday .cnt{position:absolute;top:1px;right:4px;font-size:9.5px;color:var(--muted)}
 .calday.sel .cnt{color:#fff}
-.calfoot{margin-top:9px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.calfoot{margin-top:12px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .calfoot button{padding:4px 12px;font-size:13px}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .tabs button.on{background:var(--text);color:var(--bg);border-color:var(--text)}
@@ -173,8 +181,8 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 .setrow input[type=text]{border-radius:10px;padding:6px 10px}
 .subchecks{display:flex;gap:6px;flex-wrap:wrap}
 .subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
-@media(max-width:1180px){.dash{grid-template-columns:minmax(0,1fr) 320px}}
-@media(max-width:900px){.dash{grid-template-columns:1fr}.sidecol{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}}
+@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr}#statsPanel{grid-column:1/-1}}
+@media(max-width:760px){.dash{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}}
 @media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
 @media(max-width:760px){
  .toolbar{margin:0;border-radius:0 0 24px 24px;padding:10px 12px}
@@ -221,13 +229,14 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 .guidecheck input{margin-right:7px}
 @media(max-width:760px){.guidegrid,.guidecheck{grid-template-columns:1fr}}
 .upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
-.exhead{display:flex;align-items:baseline;gap:8px}.exhead h3{margin:0;font-size:17px}
+.exhead{display:flex;align-items:baseline;gap:8px;margin-bottom:14px}.exhead h3{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em}
 .exhead .src{margin-left:auto;color:var(--accent);font-size:13px}
 .exrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .excard input,.excard select{width:100%;min-width:0}
-.excard details{margin-top:12px}.excard summary{cursor:pointer;color:var(--muted);font-size:13px}
-.exform{display:grid;gap:10px;margin-top:10px}
-.exform input,.exform select{padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);font-size:15px;width:100%}
+#exResult{flex:1;display:flex;flex-direction:column}.exempty{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;text-align:center;padding:18px 10px;border:1px dashed color-mix(in srgb,var(--line) 85%,transparent);border-radius:20px;margin-top:14px}.exempty p{margin:0}.exstates{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.excard details{margin-top:auto;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}.excard summary{cursor:pointer;color:var(--muted);font-size:13px}
+.exform{display:grid;gap:10px}
+.exrow button{border-radius:999px;padding:0 26px;font-weight:600}
+.exform input,.exform select{padding:11px 16px;border:1px solid color-mix(in srgb,var(--line) 85%,transparent);border-radius:999px;background:var(--card);color:var(--text);font-size:15px;width:100%}
 .exstatus{font-size:22px;font-weight:700;margin:12px 0 2px}
 .extrack{border-left:2px solid var(--line);margin:12px 0 4px 6px;padding-left:16px;display:grid;gap:12px}
 .extrack div{position:relative}
@@ -285,7 +294,7 @@ width:100%;border-radius:12px;padding:9px 13px}
 </div>
 <main>
   <div class="dash"><div class="panel" id="statsPanel"></div>
-  <div class="sidecol"><div class="panel" id="calPanel"></div>
+  <div class="panel" id="calPanel"></div>
   <div class="panel excard" id="expressPanel">
     <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span></div>
     <div class="exform">
@@ -297,7 +306,11 @@ width:100%;border-radius:12px;padding:9px 13px}
       <select id="exCom"><option value="">自动识别快递公司</option></select>
     </div>
     <div id="exHist"></div>
-    <div id="exResult"><p class="muted">输入单号和手机尾号查运输状态；顺丰、中通需填尾号，手机号不保存明文。</p></div>
+    <div id="exResult"><div class="exempty">
+      <p>输入单号和手机尾号查运输状态</p>
+      <div class="exstates"><span class="pill">在途</span><span class="pill">派送中</span><span class="pill done">已签收</span><span class="pill pending">异常</span></div>
+      <p class="muted">顺丰、中通需填尾号；手机号不保存明文。查询后状态与轨迹显示在这里，最近查询可点选重查。</p>
+    </div></div>
     <details id="exSettings" data-admin-only>
       <summary>快递100 API 设置<span class="muted" id="exCfgState"></span></summary>
       <div class="exform">
@@ -310,7 +323,7 @@ width:100%;border-radius:12px;padding:9px 13px}
         <p class="muted">api.kuaidi100.com 开通企业版获取 customer 与 key，固定存本机、更新不丢。未配置时查询给出官网入口。</p>
       </div>
     </details>
-  </div></div></div>
+  </div></div>
   <div class="tabs" id="tabs"></div>
   <div class="filters">
     <input id="kw" placeholder="搜索编号 / 事项 / 节点 / 等谁" style="min-width:260px" oninput="render()">
@@ -830,7 +843,8 @@ function renderStats(rows){
   const mDone=ended.filter(i=>dateOf(i.last_update).startsWith(ym)).length;
   const kpi=(v,label,cls,extra)=>`<div class="kpi ${cls||""}"><b>${v}</b><span>${label}</span>${extra||""}</div>`;
   $("statsPanel").innerHTML=
-    `<div class="kpis">${kpi(active.length,"在办")}${kpi(ended.length,"已完成","good")}
+    `<div class="cardhead"><h3>数据统计</h3><span class="sub">点分类可筛选</span></div>
+     <div class="kpis">${kpi(active.length,"在办")}${kpi(ended.length,"已完成","good")}
      ${kpi(pending,"待确认/待分类","warn")}${kpi(stale.length,"停滞 3 天+","bad")}
      ${kpi(rate+"%","完成率","good",`<div class="bar"><i style="width:${rate}%"></i></div>`)}</div>
      <div class="distgrid">

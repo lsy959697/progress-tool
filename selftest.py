@@ -354,15 +354,21 @@ def t_stats_calendar():
     assert "停滞分档" not in html and 'dist big' not in html  # big 由 distHtml cls 拼
     assert '"big")' in html and ".dist.big .drow" in html
     # 响应式断点
-    assert "@media(max-width:900px)" in html and ".dash{grid-template-columns:1fr}" in html
-    assert "repeat(auto-fit,minmax(118px,1fr))" in html  # KPI 窄屏换行
+    # 三卡一排等高：统计/月历/快递同为 .dash 直接子项，无 sidecol 竖排
+    assert "grid-template-columns:minmax(0,1.45fr) minmax(300px,.92fr) minmax(300px,.92fr)" in html
+    assert "align-items:stretch" in html and 'class="sidecol"' not in html
+    assert html.index('id="statsPanel"') < html.index('id="calPanel"') < html.index('id="expressPanel"')
+    # 中屏统计全宽+月历快递并排，窄屏堆叠，KPI 换行
+    assert "@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr}#statsPanel{grid-column:1/-1}}" in html
+    assert "@media(max-width:760px){.dash{grid-template-columns:1fr}" in html
+    assert "repeat(auto-fit,minmax(104px,1fr))" in html  # KPI 窄屏换行
     assert ".tablewrap{" in html and "overflow:auto" in html  # 表格横滚
     # 日历翻月跨年逻辑（与前端同算法校验）
     def move(y, m, n):
         total = y * 12 + m + n
         return total // 12, total % 12
     assert move(2026, 11, 1) == (2027, 0) and move(2026, 0, -1) == (2025, 11)
-    return "统计只留分类大图/日历翻月/点日期筛选/900px响应式断点"
+    return "统计只留分类大图/三卡一排等高/中窄屏响应式/日历翻月/点日期筛选"
 
 
 def t_transfers_handover():
@@ -762,7 +768,7 @@ def t_toolbar_express():
     assert ".toolbar{position:static" in html, "顶栏应为静态栏"
     assert ".toolbar{position:sticky" not in html and "backdrop-filter:blur(22px)" not in html.split(".toolbar{")[1].split("}")[0]
     assert "快递查询" in html and 'id="expressPanel"' in html and 'id="expressModal"' not in html
-    assert html.index('id="calPanel"') < html.index('id="expressPanel"')  # 快递卡在月历下方
+    assert html.index('id="calPanel"') < html.index('id="expressPanel"')  # 三卡一排：统计/月历/快递
     assert "手机尾号" in html and "展开全部轨迹" in html and "focusExpress" in html
     assert "phone_tail" in html and "exHistory" in html  # 历史只存后四位
     # 无 key 兜底

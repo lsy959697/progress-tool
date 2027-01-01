@@ -1,1 +1,1 @@
-{"version": "1.8.15", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "月历日程提醒：点任意日期看当天事项并创建提醒（手动任务或勾选现有事项，设时分），右上角通知中心红点显示到期数，延期删旧生新、完成彻底删除，到点页面提醒"}
+{"version": "1.8.16", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "首页三卡一排：数据统计、月历、快递查询等高对齐，统一苹果设计语言卡片材质与胶囊控件，中屏统计全宽+月历快递并排、窄屏堆叠"}
