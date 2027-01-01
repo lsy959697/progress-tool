@@ -354,12 +354,12 @@ def t_stats_calendar():
     assert "停滞分档" not in html and 'dist big' not in html  # big 由 distHtml cls 拼
     assert '"big")' in html and ".dist.big .drow" in html
     # 响应式断点
-    # 三卡一排等高：统计/月历/快递同为 .dash 直接子项，无 sidecol 竖排
-    assert "minmax(0,var(--dw1,1.45fr)) 10px minmax(0,var(--dw2,.92fr))" in html and "--dw3" in html
+    # 两卡一排等高：统计/月历同为 .dash 直接子项，快递收进顶部浮层
+    assert "minmax(0,var(--dw1,1.9fr)) 10px minmax(0,var(--dw2,1fr))" in html and "--dw3" not in html
     assert "align-items:stretch" in html and 'class="sidecol"' not in html
-    assert html.index('id="statsPanel"') < html.index('id="calPanel"') < html.index('id="expressPanel"')
-    # 中屏统计全宽+月历快递并排，窄屏堆叠，KPI 换行
-    assert "@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px;height:auto}.splitter,.hsplitter{display:none}#statsPanel{grid-column:1/-1}}" in html
+    assert html.index('id="statsPanel"') < html.index('id="calPanel"') < html.index('id="expressModal"')
+    # 中屏两卡并排，窄屏堆叠，KPI 换行
+    assert "@media(max-width:1180px){.dash{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;height:auto}.splitter,.hsplitter{display:none}}" in html
     assert "@media(max-width:760px){.dash{grid-template-columns:1fr}" in html
     assert "repeat(auto-fit,minmax(104px,1fr))" in html  # KPI 窄屏换行
     assert ".tablewrap{" in html and "overflow:auto" in html  # 表格横滚
@@ -368,7 +368,7 @@ def t_stats_calendar():
         total = y * 12 + m + n
         return total // 12, total % 12
     assert move(2026, 11, 1) == (2027, 0) and move(2026, 0, -1) == (2025, 11)
-    return "统计只留分类大图/三卡一排等高/中窄屏响应式/日历翻月/点日期筛选"
+    return "统计只留分类大图/两卡一排等高/中窄屏响应式/日历翻月/点日期筛选"
 
 
 def t_transfers_handover():
@@ -767,8 +767,8 @@ def t_toolbar_express():
     # 顶栏静态置顶、不悬浮遮挡
     assert ".toolbar{position:static" in html, "顶栏应为静态栏"
     assert ".toolbar{position:sticky" not in html and "backdrop-filter:blur(22px)" not in html.split(".toolbar{")[1].split("}")[0]
-    assert "快递查询" in html and 'id="expressPanel"' in html and 'id="expressModal"' not in html
-    assert html.index('id="calPanel"') < html.index('id="expressPanel"')  # 三卡一排：统计/月历/快递
+    assert "快递查询" in html and 'id="expressPanel"' in html and 'id="expressModal"' in html and "openExpress" in html
+    assert html.index('id="calPanel"') < html.index('id="expressModal"')  # 两卡一排，快递浮层在 main 外
     assert "手机尾号" in html and "展开全部轨迹" in html and "focusExpress" not in html
     # 顶栏一排：nowrap + 更多/用户菜单收纳次要功能
     assert "flex-wrap:nowrap" in html.split(".toolbar{")[1].split("}")[0]
@@ -776,15 +776,15 @@ def t_toolbar_express():
                  'id="moreBtn"', 'id="userChipBtn"'):
         assert must in html, f"顶栏菜单缺 {must}"
     tb = html.split('<div class="toolbar">')[1].split("<main>")[0]
-    assert "快递查询" not in tb  # 顶栏无重复入口，快递只在三卡卡片
-    assert tb.index("新建事项") < tb.index("数据引入") < tb.index("通知") < tb.index("更多")
+    assert "快递查询" in tb  # 顶栏快递入口开浮层
+    assert tb.index("新建事项") < tb.index("数据引入") < tb.index("快递查询") < tb.index("通知") < tb.index("更多")
     assert tb.index('id="moreMenu"') < tb.index("首次使用指南") < tb.index("检查更新")
-    # 三卡拖拽调宽：分隔条/按账号保存/双击恢复/窄屏禁用/最小宽
-    assert html.count('class="splitter"') == 2 and "initDashDrag" in html
-    assert "ledger-dash-widths-" in html and "DATA.user.name" in html
+    # 两卡拖拽调宽：分隔条/按账号保存/双击恢复/窄屏禁用/最小宽
+    assert html.count('class="splitter"') == 1 and "initDashDrag" in html
+    assert "ledger-dash2-widths-" in html and "DATA.user.name" in html
     assert "dblclick" in html and "DASH_MIN" in html and "window.innerWidth<=1180" in html
     assert "restoreDashWidths();initDashDrag();restoreDashHeight();initDashHeightDrag();" in html
-    # 三卡整体高度拖拽：底部横条/按账号保存/双击恢复/最小最大高/低高自适应不溢出
+    # 两卡整体高度拖拽：底部横条/按账号保存/双击恢复/最小最大高/低高自适应不溢出
     assert 'id="dashHSplit"' in html and "initDashHeightDrag" in html and "ledger-dash-height-" in html
     assert "DASH_H_MIN=460" in html and "DASH_H_MAX=920" in html and "cursor:row-resize" in html
     assert ".dash.dash-low" in html and ".dash.dash-tall" in html and "#exResult{overflow-y:auto" in html

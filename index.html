@@ -42,8 +42,8 @@ border-radius:12px;padding:9px 12px;font-size:14px;text-align:left;color:var(--t
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{color:#fff;opacity:.9}
 main{max-width:1480px;margin:0 auto;padding:4px 16px 60px}
-/* 顶部三卡一排：数据统计 / 月历 / 快递查询，等高对齐（内容层不透明，玻璃只在悬浮层） */
-.dash{display:grid;grid-template-columns:minmax(0,var(--dw1,1.45fr)) 10px minmax(0,var(--dw2,.92fr)) 10px minmax(0,var(--dw3,.92fr));
+/* 顶部两卡一排：数据统计 / 月历，等高对齐（内容层不透明，玻璃只在悬浮层） */
+.dash{display:grid;grid-template-columns:minmax(0,var(--dw1,1.9fr)) 10px minmax(0,var(--dw2,1fr));
 gap:4px;margin:14px 0 2px;align-items:stretch;height:var(--dashH,auto)}
 .hsplitter{height:16px;cursor:row-resize;border-radius:99px;position:relative;touch-action:none;margin:0 0 8px}
 .hsplitter::after{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
@@ -227,7 +227,7 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 .setrow input[type=text]{border-radius:10px;padding:6px 10px}
 .subchecks{display:flex;gap:6px;flex-wrap:wrap}
 .subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
-@media(max-width:1180px){.dash{grid-template-columns:1fr 1fr;gap:14px;height:auto}.splitter,.hsplitter{display:none}#statsPanel{grid-column:1/-1}}
+@media(max-width:1180px){.dash{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;height:auto}.splitter,.hsplitter{display:none}}
 @media(max-width:760px){.dash{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}}
 @media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
 @media(max-width:760px){
@@ -276,6 +276,7 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 .guidecheck input{margin-right:7px}
 @media(max-width:760px){.guidegrid,.guidecheck{grid-template-columns:1fr}}
 .upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+.exsheet{max-width:560px}.exsheet .excard{border:none;box-shadow:none;padding:0;background:transparent;height:auto}
 .exhead{display:flex;align-items:baseline;gap:8px;margin-bottom:14px}.exhead h3{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em}
 .exhead .src{margin-left:auto;color:var(--accent);font-size:13px}
 .exrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
@@ -317,7 +318,7 @@ width:100%;border-radius:12px;padding:9px 13px}
 .dayitems{display:grid;gap:6px;margin:8px 0}
 .dayitems button{text-align:left;border-radius:12px;padding:8px 12px}
 
-/* 三卡拖拽调宽时卡内实时自适应：按卡宽缩放换行，不重叠不溢出 */
+/* 两卡拖拽调宽时卡内实时自适应：按卡宽缩放换行，不重叠不溢出 */
 @container (max-width:560px){
  .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
  .kpi b{font-size:23px}
@@ -347,6 +348,7 @@ width:100%;border-radius:12px;padding:9px 13px}
   <div class="tbgroup">
     <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
     <button class="primary" onclick="openInbox()">数据引入</button>
+    <button onclick="openExpress()">快递查询</button>
   </div>
   <div class="spacer"></div>
   <div class="tbgroup">
@@ -364,7 +366,7 @@ width:100%;border-radius:12px;padding:9px 13px}
         <button onclick="closeMenus();showSelfcheck()">自检</button>
         <span class="updwrap" data-admin-only><button id="updateBtn" onclick="closeMenus();checkUpdateUI(true)">检查更新</button><span class="upddot" id="updDot"></span></span>
         <div class="sep"></div>
-        <div class="ver">版本 <span id="verTop"></span> · 拖三卡间分隔条调宽、底部横条调高，双击恢复</div>
+        <div class="ver">版本 <span id="verTop"></span> · 拖两卡间分隔条调宽、底部横条调高，双击恢复</div>
       </div></span>
     <span class="menuwrap"><button id="userChipBtn" onclick="toggleMenu('userMenu',event)"><span id="userChip"></span> ▾</button>
       <div class="menu" id="userMenu">
@@ -378,37 +380,8 @@ width:100%;border-radius:12px;padding:9px 13px}
   <div class="dash" id="dash"><div class="panel" id="statsPanel"></div>
   <div class="splitter" data-split="0" title="拖动调整宽度，双击恢复默认"></div>
   <div class="panel" id="calPanel"></div>
-  <div class="splitter" data-split="1" title="拖动调整宽度，双击恢复默认"></div>
-  <div class="panel excard" id="expressPanel">
-    <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span></div>
-    <div class="exform">
-      <input id="exNum" placeholder="单号" autocomplete="off" onkeydown="if(event.key==='Enter')queryExpress()">
-      <div class="exrow">
-        <input id="exPhone" placeholder="手机尾号（后四位）" inputmode="numeric" autocomplete="off" onkeydown="if(event.key==='Enter')queryExpress()">
-        <button class="primary" id="exBtn" onclick="queryExpress()">查询</button>
-      </div>
-      <select id="exCom"><option value="">自动识别快递公司</option></select>
-    </div>
-    <div id="exHist"></div>
-    <div id="exResult"><div class="exempty">
-      <p>输入单号和手机尾号查运输状态</p>
-      <div class="exstates"><span class="pill">在途</span><span class="pill">派送中</span><span class="pill done">已签收</span><span class="pill pending">异常</span></div>
-      <p class="muted">顺丰、中通需填尾号；手机号不保存明文。查询后状态与轨迹显示在这里，最近查询可点选重查。</p>
-    </div></div>
-    <details id="exSettings" data-admin-only>
-      <summary>快递100 API 设置<span class="muted" id="exCfgState"></span></summary>
-      <div class="exform">
-        <input id="exCustomer" placeholder="企业版 customer（留空不改）" autocomplete="off">
-        <input id="exKey" type="password" placeholder="企业版 key（留空不改）" autocomplete="off">
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button onclick="saveExpressConfig()">保存设置</button>
-          <button style="color:var(--redtext)" onclick="clearExpressConfig()">清除配置</button>
-        </div>
-        <p class="muted">api.kuaidi100.com 开通企业版获取 customer 与 key，固定存本机、更新不丢。未配置时查询给出官网入口。</p>
-      </div>
-    </details>
-  </div></div>
-  <div class="hsplitter" id="dashHSplit" title="拖动调整三卡整体高度，双击恢复默认"></div>
+</div>
+  <div class="hsplitter" id="dashHSplit" title="拖动调整两卡整体高度，双击恢复默认"></div>
   <div class="tabs" id="tabs"></div>
   <div class="filters">
     <input id="kw" placeholder="搜索编号 / 事项 / 节点 / 等谁" style="min-width:260px" oninput="render()">
@@ -435,6 +408,38 @@ width:100%;border-radius:12px;padding:9px 13px}
 </main>
 
 <aside class="drawer" id="drawer"></aside>
+<div class="modal" id="expressModal"><div class="sheet exsheet">
+  <div class="panel excard" id="expressPanel">
+    <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span><button onclick="closeModal('expressModal')" style="margin-left:8px;padding:4px 12px">关闭</button></div>
+    <div class="exform">
+      <input id="exNum" placeholder="单号" autocomplete="off" onkeydown="if(event.key==='Enter')queryExpress()">
+      <div class="exrow">
+        <input id="exPhone" placeholder="手机尾号（后四位）" inputmode="numeric" autocomplete="off" onkeydown="if(event.key==='Enter')queryExpress()">
+        <button class="primary" id="exBtn" onclick="queryExpress()">查询</button>
+      </div>
+      <select id="exCom"><option value="">自动识别快递公司</option></select>
+    </div>
+    <div id="exHist"></div>
+    <div id="exResult"><div class="exempty">
+      <p>输入单号和手机尾号查运输状态</p>
+      <div class="exstates"><span class="pill">在途</span><span class="pill">派送中</span><span class="pill done">已签收</span><span class="pill pending">异常</span></div>
+      <p class="muted">顺丰、中通需填尾号；手机号不保存明文。查询后状态与轨迹显示在这里，最近查询可点选重查。</p>
+    </div></div>
+    <details id="exSettings" data-admin-only>
+      <summary>快递100 API 设置<span class="muted" id="exCfgState"></span></summary>
+      <div class="exform">
+        <input id="exCustomer" placeholder="企业版 customer（留空不改）" autocomplete="off">
+        <input id="exKey" type="password" placeholder="企业版 key（留空不改）" autocomplete="off">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button onclick="saveExpressConfig()">保存设置</button>
+          <button style="color:var(--redtext)" onclick="clearExpressConfig()">清除配置</button>
+        </div>
+        <p class="muted">api.kuaidi100.com 开通企业版获取 customer 与 key，固定存本机、更新不丢。未配置时查询给出官网入口。</p>
+      </div>
+    </details>
+  </div>
+</div></div>
+
 
 
 <div class="modal" id="guideModal"><div class="sheet wide">
@@ -1362,25 +1367,25 @@ function closeMenus(){document.querySelectorAll(".menu.open").forEach(m=>m.class
 document.addEventListener("click",e=>{if(!e.target.closest(".menuwrap"))closeMenus()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenus()});
 
-/* ---- 三卡宽度拖拽（宽屏；按账号存 localStorage，双击恢复默认） ---- */
-const DASH_DEFAULT=[1.45,.92,.92],DASH_MIN=[380,280,280];
-const dashKey=()=>"ledger-dash-widths-"+((DATA.user&&DATA.user.name)||"guest");
+/* ---- 两卡宽度拖拽（宽屏；按账号存 localStorage，双击恢复默认） ---- */
+const DASH_DEFAULT=[1.9,1],DASH_MIN=[420,320];
+const dashKey=()=>"ledger-dash2-widths-"+((DATA.user&&DATA.user.name)||"guest");
 function applyDashWidths(fr){
   const dash=$("dash");if(!dash)return;
   fr.forEach((v,i)=>dash.style.setProperty("--dw"+(i+1),v+"fr"))}
 function restoreDashWidths(){
   try{const fr=JSON.parse(localStorage.getItem(dashKey())||"null");
-    if(Array.isArray(fr)&&fr.length===3&&fr.every(v=>v>0.2&&v<6)){applyDashWidths(fr);return}}catch(e){}
+    if(Array.isArray(fr)&&fr.length===2&&fr.every(v=>v>0.2&&v<6)){applyDashWidths(fr);return}}catch(e){}
   applyDashWidths(DASH_DEFAULT)}
 function initDashDrag(){
   const dash=$("dash");if(!dash||dash._dragInit)return;dash._dragInit=1;
   dash.querySelectorAll(".splitter").forEach(sp=>{
     sp.addEventListener("dblclick",()=>{try{localStorage.removeItem(dashKey())}catch(e){}
-      applyDashWidths(DASH_DEFAULT);toast("三卡宽度已恢复默认")});
+      applyDashWidths(DASH_DEFAULT);toast("两卡宽度已恢复默认")});
     sp.addEventListener("pointerdown",ev=>{
       if(window.innerWidth<=1180)return;  // 中窄屏自适应布局下禁用拖拽
       ev.preventDefault();
-      const i=+sp.dataset.split,panels=[$("statsPanel"),$("calPanel"),$("expressPanel")];
+      const i=+sp.dataset.split,panels=[$("statsPanel"),$("calPanel")];
       const startX=ev.clientX,startW=panels.map(el=>el.getBoundingClientRect().width);
       sp.classList.add("dragging");document.body.classList.add("dash-dragging");
       const move=e=>{
@@ -1388,17 +1393,17 @@ function initDashDrag(){
         d=Math.max(DASH_MIN[i]-startW[i],Math.min(startW[i+1]-DASH_MIN[i+1],d));
         const w=[...startW];w[i]+=d;w[i+1]-=d;
         const total=w.reduce((a,b)=>a+b,0);
-        applyDashWidths(w.map(v=>+(v/total*3.29).toFixed(3)))};
+        applyDashWidths(w.map(v=>+(v/total*2.9).toFixed(3)))};
       const up=()=>{
         document.removeEventListener("pointermove",move);
         document.removeEventListener("pointerup",up);
         sp.classList.remove("dragging");document.body.classList.remove("dash-dragging");
         const w=panels.map(el=>el.getBoundingClientRect().width),total=w.reduce((a,b)=>a+b,0);
-        try{localStorage.setItem(dashKey(),JSON.stringify(w.map(v=>+(v/total*3.29).toFixed(3))))}catch(e){}};
+        try{localStorage.setItem(dashKey(),JSON.stringify(w.map(v=>+(v/total*2.9).toFixed(3))))}catch(e){}};
       document.addEventListener("pointermove",move);
       document.addEventListener("pointerup",up)})})}
 
-/* ---- 三卡整体高度拖拽（宽屏；按账号存 localStorage，双击恢复默认） ---- */
+/* ---- 两卡整体高度拖拽（宽屏；按账号存 localStorage，双击恢复默认） ---- */
 const DASH_H_MIN=460,DASH_H_MAX=920;
 const dashHKey=()=>"ledger-dash-height-"+((DATA.user&&DATA.user.name)||"guest");
 function applyDashHeight(h){
@@ -1419,7 +1424,7 @@ function initDashHeightDrag(){
   if(!sp||!dash||sp._dragInit)return;sp._dragInit=1;
   sp.addEventListener("dblclick",()=>{
     try{localStorage.removeItem(dashHKey())}catch(e){}
-    applyDashHeight(null);toast("三卡高度已恢复默认")});
+    applyDashHeight(null);toast("两卡高度已恢复默认")});
   sp.addEventListener("pointerdown",ev=>{
     if(window.innerWidth<=1180)return;  // 中窄屏堆叠布局下禁用
     ev.preventDefault();
@@ -1636,6 +1641,7 @@ function renderExHistory(){
     <div class="exhist">${h.map((x,i)=>`<button onclick="exRecall(${i})">${esc(x.num)}${x.com?" · "+esc(EX_COMPANIES[x.com]||x.com):""}</button>`).join("")}</div>`:"";}
 function exRecall(i){const x=exHistory()[i];if(!x)return;
   $("exNum").value=x.num;$("exPhone").value=x.phone_tail||"";$("exCom").value=x.com||"";queryExpress();}
+function openExpress(){openModal("expressModal");initExpress();setTimeout(()=>{const n=$("exNum");if(n)n.focus()},60)}
 async function initExpress(){
   const sel=$("exCom");if(!sel)return;
   if(sel.options.length<2)for(const[k,v]of Object.entries(EX_COMPANIES)){

@@ -1,5 +1,5 @@
 {
-  "version": "1.8.19",
+  "version": "1.8.20",
   "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
-  "notes": "去掉顶栏重复的快递查询入口，快递查询保留在三卡卡片内"
+  "notes": "快递查询取消卡片收进顶部菜单浮层，首页两卡一排可拖宽拖高"
 }
