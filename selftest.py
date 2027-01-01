@@ -769,14 +769,15 @@ def t_toolbar_express():
     assert ".toolbar{position:sticky" not in html and "backdrop-filter:blur(22px)" not in html.split(".toolbar{")[1].split("}")[0]
     assert "快递查询" in html and 'id="expressPanel"' in html and 'id="expressModal"' not in html
     assert html.index('id="calPanel"') < html.index('id="expressPanel"')  # 三卡一排：统计/月历/快递
-    assert "手机尾号" in html and "展开全部轨迹" in html and "focusExpress" in html
+    assert "手机尾号" in html and "展开全部轨迹" in html and "focusExpress" not in html
     # 顶栏一排：nowrap + 更多/用户菜单收纳次要功能
     assert "flex-wrap:nowrap" in html.split(".toolbar{")[1].split("}")[0]
     for must in ('id="moreMenu"', 'id="userMenu"', "toggleMenu", "closeMenus",
                  'id="moreBtn"', 'id="userChipBtn"'):
         assert must in html, f"顶栏菜单缺 {must}"
     tb = html.split('<div class="toolbar">')[1].split("<main>")[0]
-    assert tb.index("新建事项") < tb.index("数据引入") < tb.index("快递查询") < tb.index("通知") < tb.index("更多")
+    assert "快递查询" not in tb  # 顶栏无重复入口，快递只在三卡卡片
+    assert tb.index("新建事项") < tb.index("数据引入") < tb.index("通知") < tb.index("更多")
     assert tb.index('id="moreMenu"') < tb.index("首次使用指南") < tb.index("检查更新")
     # 三卡拖拽调宽：分隔条/按账号保存/双击恢复/窄屏禁用/最小宽
     assert html.count('class="splitter"') == 2 and "initDashDrag" in html

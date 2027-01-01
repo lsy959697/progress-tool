@@ -347,7 +347,6 @@ width:100%;border-radius:12px;padding:9px 13px}
   <div class="tbgroup">
     <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
     <button class="primary" onclick="openInbox()">数据引入</button>
-    <button onclick="focusExpress()">快递查询</button>
   </div>
   <div class="spacer"></div>
   <div class="tbgroup">
@@ -1646,9 +1645,6 @@ async function initExpress(){
   try{const c=await api("/api/express/config");
     st.textContent=c.configured?`（已配置 …${c.key_tail}）`:"（未配置）";
   }catch(e){}}
-function focusExpress(){const el=$("expressPanel");if(!el)return;
-  el.scrollIntoView({behavior:"smooth",block:"center"});
-  setTimeout(()=>$("exNum").focus(),350);}
 async function saveExpressConfig(){
   const c=await api("/api/express/config",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({customer:$("exCustomer").value.trim(),key:$("exKey").value.trim()})});
