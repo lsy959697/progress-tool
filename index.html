@@ -235,6 +235,31 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 .extrack div:first-child::before{background:var(--accent)}
 .extrack .t{color:var(--muted);font-size:12.5px}
 .exhist{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.bellwrap{position:relative}
+.bellbtn{position:relative;padding:7px 13px}
+.bellbadge{display:none;position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;
+padding:0 5px;border-radius:999px;background:#ff3b30;color:#fff;font-size:11.5px;
+font-weight:700;line-height:19px;text-align:center}
+.bellbadge.show{display:block}
+.calday .rcnt{position:absolute;top:1px;left:4px;font-size:9.5px;font-weight:700;color:#b54708}
+.calday.sel .rcnt{color:#ffd60a}
+.calday .rdot{position:absolute;right:5px;bottom:4px;width:6px;height:6px;border-radius:50%;background:#ff9500}
+.remrow{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:8px 0;background:var(--card)}
+.remrow.due{border-color:#ff9500;background:color-mix(in srgb,#ff9500 8%,var(--card))}
+.remrow .rt{font-weight:700}
+.remrow .rmeta{color:var(--muted);font-size:13px;margin-top:2px}
+.remops{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.remops button{padding:5px 13px;font-size:13px}
+.remops input[type=datetime-local]{padding:6px 10px;border-radius:10px;font-size:13px}
+.remform{display:grid;gap:10px;margin-top:10px}
+.remform input[type=text],.remform textarea,.remform input[type=datetime-local]{
+width:100%;border-radius:12px;padding:9px 13px}
+.remform textarea{min-height:56px;font-family:inherit}
+.remitems{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:14px;padding:6px}
+.remitems label{display:flex;gap:8px;align-items:flex-start;padding:7px 9px;border-radius:10px;cursor:pointer;font-size:14px}
+.remitems label:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.dayitems{display:grid;gap:6px;margin:8px 0}
+.dayitems button{text-align:left;border-radius:12px;padding:8px 12px}
 </style></head><body>
 <div class="toolbar">
   <h1>项目台账</h1>
@@ -246,6 +271,7 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
   <input type="file" id="excelFile" data-admin-only accept=".xlsx" hidden onchange="importExcel(this)">
   <a class="btn" href="/api/export-excel">导出 Excel</a>
   <div class="spacer"></div>
+  <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">🔔 通知<span class="bellbadge"></span></button></span>
   <span class="muted" id="userChip"></span>
   <button id="settingsBtn" onclick="openSettings()">设置</button>
   <button id="empStatsBtn" data-admin-only onclick="openEmpStats()">员工统计</button>
@@ -466,6 +492,22 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
   <h2 id="settingsTitle">设置</h2>
   <div id="settingsBody"></div>
   <div style="margin-top:16px"><button onclick="closeModal('settingsModal')">关闭</button></div>
+</div></div>
+<div class="modal" id="dayModal"><div class="sheet">
+  <h2 id="dayTitle">当天</h2>
+  <div id="dayBody"></div>
+  <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+    <button onclick="closeModal('dayModal')">关闭</button>
+  </div>
+</div></div>
+<div class="modal" id="notifyModal"><div class="sheet">
+  <h2>通知中心</h2>
+  <p class="muted" style="margin-top:-6px">到期未处理的提醒在最上面。延期会删掉当天这条、在新时间重新提醒；完成会彻底删除提醒，事项本身不动。</p>
+  <div id="notifyBody"></div>
+  <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+    <button onclick="openDay(todayStr())">＋ 新建提醒</button>
+    <button onclick="closeModal('notifyModal')">关闭</button>
+  </div>
 </div></div>
 <div id="filterPanel" role="dialog" aria-label="列筛选"></div>
 <div class="toast" id="toast"></div>
@@ -762,7 +804,7 @@ async function load(){DATA=await api("/api/items");
   applyRoleUI(u);initExpress();$("ver").textContent="v"+(DATA.version||"?");$("verTop").textContent="v"+(DATA.version||"");if(!window._updChecked){window._updChecked=1;checkUpdateUI(false);fetch("/api/version",{cache:"no-store"}).then(r=>r.json()).then(v=>{if(v.translocated)toast("提示：app 正被 macOS 隔离转位运行，更新不受影响；建议把「进度台.app」拖到「应用程序」或桌面后再打开")}).catch(()=>{})}
   const keep=(id,opts,all)=>{const v=$(id).value;$(id).innerHTML=`<option value="">${all}</option>`+opts.map(c=>`<option>${esc(c)}</option>`).join("");$(id).value=[...$(id).options].some(o=>o.value===v)?v:""};
   keep("fcat",DATA.categories,"全部分类");keep("fconf",DATA.confidences,"全部置信状态");
-  render();refreshTransferDot()}
+  render();refreshTransferDot();loadReminders()}
 
 const dateOf=v=>String(v||"").slice(0,10);
 const pad2=n=>String(n).padStart(2,"0");
@@ -804,7 +846,7 @@ function renderStats(rows){
 function calMove(n){const c=calCursor||(()=>{const t=new Date();return{y:t.getFullYear(),m:t.getMonth()}})();
   const d=new Date(c.y,c.m+n,1);calCursor={y:d.getFullYear(),m:d.getMonth()};render()}
 function calToday(){const t=new Date();calCursor={y:t.getFullYear(),m:t.getMonth()};render()}
-function calPick(ds){selectedDate=selectedDate===ds?"":ds;render()}
+function calPick(ds){selectedDate=ds;render();openDay(ds)}
 function renderCalendar(baseRows){
   const now=new Date();
   if(!calCursor)calCursor={y:now.getFullYear(),m:now.getMonth()};
@@ -812,26 +854,29 @@ function renderCalendar(baseRows){
   const counts={};
   baseRows.forEach(i=>{[dateOf(i.shot_time),dateOf(i.last_update)].forEach(d=>{
     if(d)counts[d]=(counts[d]||0)+1})});
+  const remCounts=(typeof remCountsByDate==="function")?remCountsByDate():{};
   const first=new Date(y,m,1),start=(first.getDay()+6)%7; // 周一为首列
   const cells=[];
   for(let k=0;k<42;k++){const d=new Date(y,m,1-start+k);
-    const ds=ymd(d.getFullYear(),d.getMonth(),d.getDate()),cnt=counts[ds]||0;
+    const ds=ymd(d.getFullYear(),d.getMonth(),d.getDate()),cnt=counts[ds]||0,rcnt=remCounts[ds]||0;
     cells.push(`<button class="calday${d.getMonth()!==m?" dim":""}${ds===today?" today":""}${ds===selectedDate?" sel":""}"
-      title="${ds}${cnt?` · ${cnt} 条事项（截图/更新）`:""}，点击按此日筛选"
-      onclick="calPick('${ds}')">${d.getDate()}${cnt?`<span class="cnt">${cnt}</span><span class="dot"></span>`:""}</button>`)}
+      title="${ds}${cnt?` · ${cnt} 条事项（截图/更新）`:""}${rcnt?` · ${rcnt} 条提醒`:""}，点击看当天/建提醒"
+      onclick="calPick('${ds}')">${d.getDate()}${cnt?`<span class="cnt">${cnt}</span><span class="dot"></span>`:""}${rcnt?`<span class="rcnt">🔔${rcnt}</span><span class="rdot"></span>`:""}</button>`)}
   const wk=["日","一","二","三","四","五","六"][now.getDay()];
   $("calPanel").innerHTML=
     `<div class="calhead"><span class="ym">${y} 年 ${m+1} 月</span>
      <button title="上个月" onclick="calMove(-1)">‹</button>
-     <button title="下个月" onclick="calMove(1)">›</button></div>
+     <button title="下个月" onclick="calMove(1)">›</button>
+     <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">🔔<span class="bellbadge"></span></button></span></div>
      <div class="calclock">今天 ${today} 星期${wk} <span id="calClock"></span></div>
      <div class="calgrid">${["一","二","三","四","五","六","日"].map(x=>`<div class="wd">${x}</div>`).join("")}${cells.join("")}</div>
      <div class="calfoot"><button onclick="calToday()">回到本月</button>
      ${selectedDate?`<span class="chip">${selectedDate} 筛选中<button title="清除日期筛选" onclick="selectedDate='';render()">✕</button></span>`
-       :'<span class="muted">点日期按截图/更新日筛选</span>'}</div>`;
+       :'<span class="muted">点日期看当天事项/建提醒，🔔为提醒日</span>'}</div>`;
   tickClock();
 }
 function tickClock(){const el=$("calClock");if(!el)return;const t=new Date();
+  if(typeof REMINDERS!=="undefined")updateBellBadge(REMINDERS.filter(r=>r.due).length);
   el.textContent=`${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`}
 setInterval(tickClock,1000);
 function render(){
@@ -1460,6 +1505,191 @@ async function queryExpress(){
       <a class="btn" href="https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(num)}" target="_blank" rel="noopener">打开快递100官网查询</a>`;
   }finally{btn.disabled=false;btn.textContent="查询";}
 }
+/* ---- 日程提醒 / 通知中心 ---- */
+let REMINDERS=[], remLoaded=false, remToasted=new Set(), dayDate="";
+const todayStr=()=>{const t=new Date();return ymd(t.getFullYear(),t.getMonth(),t.getDate())};
+const remInputVal=s=>String(s||"").replace(" ","T").slice(0,16);
+function remDefaultAt(ds){
+  const t=new Date();let hh=9,mm=0;
+  if(ds===todayStr()){const n=new Date(t.getTime()+3600e3);hh=n.getHours();mm=0}
+  return `${ds}T${pad2(hh)}:${pad2(mm)}`}
+function updateBellBadge(n){
+  document.querySelectorAll(".bellbadge").forEach(b=>{
+    b.textContent=n>99?"99+":n;b.classList.toggle("show",n>0)})}
+async function loadReminders(){
+  try{
+    const r=await api("/api/reminders");
+    const fresh=(r.reminders||[]).filter(x=>x.due&&!remToasted.has(x.id));
+    REMINDERS=r.reminders||[];
+    updateBellBadge(r.due_count||0);
+    if(remLoaded&&fresh.length){
+      fresh.forEach(x=>remToasted.add(x.id));
+      toast(`提醒到期：${fresh[0].title||"跟进事项"}${fresh.length>1?` 等 ${fresh.length} 条`:""}，点右上角通知中心处理`);
+    }else{
+      REMINDERS.filter(x=>x.due).forEach(x=>remToasted.add(x.id));
+    }
+    const sig=REMINDERS.map(x=>x.id+"@"+x.remind_at).join(",");
+    const changed=sig!==window._remSig;window._remSig=sig;
+    remLoaded=true;
+    if(changed&&$("calPanel")&&DATA.user)render();
+    if($("notifyModal").classList.contains("open"))renderNotify();
+    if($("dayModal").classList.contains("open")&&dayDate)renderDayReminders();
+  }catch(e){/* 未登录/服务重启时静默，下轮再试 */}
+}
+setInterval(loadReminders,30000);
+function remCountsByDate(){
+  const c={};REMINDERS.forEach(r=>{const d=String(r.remind_at||"").slice(0,10);
+    if(d)c[d]=(c[d]||0)+1});return c}
+function remTitle(r){
+  if(r.item)return `${r.item.item_id?r.item.item_id+" ":""}${r.item.title||r.title}`;
+  return r.title||"提醒"}
+function remRowHtml(r){
+  const due=r.due,when=String(r.remind_at||"");
+  const meta=[when+(due?" · 已到期":""),
+    r.item?`${r.item.subject} · ${r.item.category} · 当前节点：${r.item.node||"—"}${r.item.waiting?" · 等 "+r.item.waiting:""}`:"",
+    (!r.mine&&r.user_name)?`归属：${r.user_name}`:"",
+    r.note||""].filter(Boolean).join("　");
+  const snoozeDef=(()=>{const d=new Date(when.replace(" ","T"));
+    d.setDate(d.getDate()+1);
+    return `${ymd(d.getFullYear(),d.getMonth(),d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`})();
+  return `<div class="remrow${due?" due":""}">
+    <div class="rt">${r.item
+      ?`<a href="#" onclick="jumpItem(${r.item.id});return false" style="color:var(--accent);text-decoration:none">${esc(remTitle(r))}</a>`
+      :esc(remTitle(r))}${due?' <span class="pill pending">到期</span>':""}</div>
+    <div class="rmeta">${esc(meta)}</div>
+    <div class="remops">
+      <button class="primary" onclick="completeReminder(${r.id})">已完成</button>
+      <button onclick="toggleRemBox(${r.id},'snz')">延期…</button>
+      <button onclick="toggleRemBox(${r.id},'ed')">编辑</button>
+      <button style="color:var(--redtext)" onclick="deleteReminder(${r.id})">删除</button>
+    </div>
+    <div class="remops" id="snz-${r.id}" style="display:none">
+      <span class="muted">延期到</span>
+      <input type="datetime-local" id="snzAt-${r.id}" value="${snoozeDef}">
+      <button class="primary" onclick="snoozeReminder(${r.id})">确认延期</button>
+      <span class="muted">当天这条删除，新时间重新提醒</span>
+    </div>
+    <div class="remform" id="ed-${r.id}" style="display:none">
+      <input type="text" id="edTitle-${r.id}" value="${esc(r.title)}" placeholder="提醒标题">
+      <input type="text" id="edNote-${r.id}" value="${esc(r.note)}" placeholder="备注（可空）">
+      <input type="datetime-local" id="edAt-${r.id}" value="${remInputVal(r.remind_at)}">
+      <div><button class="primary" onclick="saveEditReminder(${r.id})">保存修改</button></div>
+    </div>
+  </div>`}
+function toggleRemBox(id,kind){
+  ["snz","ed"].forEach(k=>{const el=$(k+"-"+id);
+    if(el)el.style.display=(k===kind&&el.style.display==="none")?"flex":"none"});
+  const ed=$("ed-"+id);if(ed&&kind==="ed"&&ed.style.display!=="none")ed.style.display="grid"}
+async function afterRemChange(msg){
+  if(msg)toast(msg);
+  await loadReminders();
+  if($("notifyModal").classList.contains("open"))renderNotify();
+  if($("dayModal").classList.contains("open")&&dayDate)renderDayReminders();
+}
+async function completeReminder(id){
+  try{await api("/api/reminders/complete",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+    remToasted.delete(id);await afterRemChange("提醒已完成并删除，事项本身未动");
+  }catch(e){toast(e.message)}}
+async function deleteReminder(id){
+  if(!confirm("删除这条提醒？"))return;
+  try{await api("/api/reminders/delete",{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+    remToasted.delete(id);await afterRemChange("提醒已删除");
+  }catch(e){toast(e.message)}}
+async function snoozeReminder(id){
+  const at=$("snzAt-"+id).value;
+  if(!at){toast("先选延期到的日期和时分");return}
+  try{const r=await api("/api/reminders/snooze",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({id,remind_at:at.replace("T"," ")})});
+    remToasted.delete(id);
+    await afterRemChange(`已延期到 ${r.remind_at}，到时重新提醒`);
+  }catch(e){toast(e.message)}}
+async function saveEditReminder(id){
+  try{await api("/api/reminders/"+id,{method:"PUT",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({title:$("edTitle-"+id).value.trim(),
+      note:$("edNote-"+id).value.trim(),
+      remind_at:$("edAt-"+id).value.replace("T"," ")})});
+    await afterRemChange("提醒已修改");
+  }catch(e){toast(e.message)}}
+function jumpItem(id){
+  closeModal("notifyModal");closeModal("dayModal");
+  if(DATA.items.some(i=>i.id===id))openDrawer(id);
+  else toast("该事项不在当前可见列表里")}
+function openNotify(){renderNotify();openModal("notifyModal");loadReminders()}
+function renderNotify(){
+  const due=REMINDERS.filter(r=>r.due),up=REMINDERS.filter(r=>!r.due);
+  $("notifyBody").innerHTML=
+    `<div class="step">到期未处理（${due.length}）</div>`
+    +(due.length?due.map(remRowHtml).join("")
+      :'<p class="muted">没有到期提醒。</p>')
+    +`<div class="step">未来提醒（${up.length}）</div>`
+    +(up.length?up.map(remRowHtml).join("")
+      :'<p class="muted">暂无未来提醒。点月历任意日期即可创建。</p>');
+}
+function openDay(ds){
+  dayDate=ds;closeModal("notifyModal");
+  const wk=["日","一","二","三","四","五","六"][new Date(ds+"T00:00:00").getDay()];
+  $("dayTitle").textContent=`${ds} 星期${wk}${ds===todayStr()?"（今天）":""}`;
+  const dayItems=DATA.items.filter(i=>dateOf(i.shot_time)===ds||dateOf(i.last_update)===ds);
+  $("dayBody").innerHTML=`
+    <div class="step">当天事项（截图/更新日，${dayItems.length}）</div>
+    ${dayItems.length?`<div class="dayitems">${dayItems.map(i=>
+      `<button onclick="jumpItem(${i.id})"><b>${esc(i.item_id)} ${esc(i.title)}</b>
+       <span class="muted">${esc(i.subject)} · ${esc(i.category)} · ${esc(i.node)}</span></button>`).join("")}</div>`
+      :'<p class="muted">当天没有截图/更新的事项。</p>'}
+    <button onclick="selectedDate=dayDate;render();closeModal('dayModal')">按此日筛选下方表格</button>
+    <div class="step">当天提醒</div>
+    <div id="dayReminders"></div>
+    <div class="step">新建提醒</div>
+    <div class="remform">
+      <input type="text" id="remTitle" placeholder="手动任务标题（勾选事项时可留空，自动用事项名）">
+      <textarea id="remNote" placeholder="备注（可空）"></textarea>
+      <label class="muted">提醒时间（日期 + 时分）
+        <input type="datetime-local" id="remAt" value="${remDefaultAt(ds)}"></label>
+      <input type="text" id="remKw" placeholder="搜索现有事项勾选跟进（编号/事项/主体/节点）"
+        oninput="filterRemItems()">
+      <div class="remitems" id="remItems"></div>
+      <div><button class="primary" onclick="createReminder()">创建提醒</button>
+      <span class="muted">勾选多个事项会各建一条提醒</span></div>
+    </div>`;
+  renderDayReminders();filterRemItems();
+  openModal("dayModal");
+}
+function renderDayReminders(){
+  const box=$("dayReminders");if(!box)return;
+  const rows=REMINDERS.filter(r=>String(r.remind_at||"").slice(0,10)===dayDate);
+  box.innerHTML=rows.length?rows.map(remRowHtml).join("")
+    :'<p class="muted">当天暂无提醒。</p>'}
+function filterRemItems(){
+  const kw=($("remKw")?$("remKw").value.trim():"");
+  const checked=new Set([...document.querySelectorAll(".remPick:checked")].map(x=>+x.value));
+  const rows=DATA.items.filter(i=>!i.ended&&(!kw||
+    [i.item_id,i.title,i.subject,i.category,i.node,i.waiting].join(" ").includes(kw)));
+  const show=rows.slice(0,80);
+  $("remItems").innerHTML=show.length?show.map(i=>
+    `<label><input type="checkbox" class="remPick" value="${i.id}" ${checked.has(i.id)?"checked":""}>
+     <span><b>${esc(i.item_id)} ${esc(i.title)}</b>
+     <span class="muted">${esc(i.subject)} · ${esc(i.category)} · ${esc(i.node)}${i.waiting?" · 等 "+esc(i.waiting):""}</span></span></label>`).join("")
+    +(rows.length>show.length?`<p class="muted" style="padding:4px 9px">还有 ${rows.length-show.length} 条，输入关键词缩小范围</p>`:"")
+    :'<p class="muted" style="padding:4px 9px">没有匹配的在办事项</p>'}
+async function createReminder(){
+  const item_ids=[...document.querySelectorAll(".remPick:checked")].map(x=>+x.value);
+  const title=$("remTitle").value.trim(),at=$("remAt").value;
+  if(!at){toast("先选提醒日期和时分");return}
+  if(!title&&!item_ids.length){toast("填标题，或勾选要跟进的事项");return}
+  try{
+    const r=await api("/api/reminders",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({title,note:$("remNote").value.trim(),
+        item_ids,remind_at:at.replace("T"," ")})});
+    $("remTitle").value="";$("remNote").value="";
+    document.querySelectorAll(".remPick:checked").forEach(x=>x.checked=false);
+    await afterRemChange(`提醒已创建：${r.remind_at}${r.ids.length>1?`，共 ${r.ids.length} 条`:""}`);
+  }catch(e){toast(e.message)}}
+
 document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{
   if(e.target===m)m.classList.remove("open")}));
 document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;

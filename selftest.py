@@ -914,6 +914,124 @@ def t_translocation_fixed_app():
     return "只读转位启动→固定目录运行/更新只写固定目录/旧app不降级"
 
 
+def t_reminders():
+    from datetime import datetime, timedelta
+    server.init_db()
+    admin = {"name": "提醒管理员", "role": "admin", "subjects": []}
+    emp = {"name": "提醒员工", "role": "employee", "subjects": []}
+    emp2 = {"name": "提醒员工二", "role": "employee", "subjects": []}
+    with server.db() as c:
+        for nm, role in (("提醒管理员", "admin"), ("提醒员工", "employee"),
+                         ("提醒员工二", "employee")):
+            if not c.execute("SELECT id FROM users WHERE name=?", (nm,)).fetchone():
+                server.create_user(c, nm, "pass-1234", role, [])
+        cur = c.execute(
+            "INSERT INTO items(sort_order,item_id,subject,title,category,node,"
+            "waiting,owner,confidence,last_update) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (99901, "T001", "中卫", "提醒测试事项", "协议签署", "等盖章",
+             "对方", "提醒员工", "已确认", "2027-01-01 09:00"))
+        iid = cur.lastrowid
+        cur = c.execute(
+            "INSERT INTO items(sort_order,item_id,subject,title,category,node,"
+            "owner,confidence,last_update) VALUES(?,?,?,?,?,?,?,?,?)",
+            (99902, "T002", "检验", "他人事项", "开票", "等票",
+             "别人", "已确认", "2027-01-01 09:00"))
+        other_iid = cur.lastrowid
+    past = (datetime.now() - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
+    future = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d") + " 09:30"
+    # 手动任务（到期）+ 勾选事项（未来）
+    r1 = server.create_reminders(emp, {"title": "手动跟进", "note": "备注一",
+                                       "remind_at": past})
+    r2 = server.create_reminders(emp, {"item_ids": [iid], "remind_at": future})
+    assert r1["ids"] and r2["ids"] and r1["ids"][0] != r2["ids"][0]
+    lst = server.list_reminders(emp)
+    mine = [x for x in lst["reminders"] if x["user_name"] == "提醒员工"]
+    assert lst["due_count"] >= 1 and any(x["due"] for x in mine), lst
+    linked = [x for x in mine if x["item_db_id"] == iid][0]
+    assert linked["item"]["subject"] == "中卫" and linked["item"]["node"] == "等盖章"
+    assert linked["remind_at"] == future and not linked["due"]
+    # 勾选不可见事项被拒；空标题无事项被拒；坏时间被拒
+    try:
+        server.create_reminders(emp, {"item_ids": [other_iid], "remind_at": future})
+        raise AssertionError("不可见事项不应能建提醒")
+    except PermissionError:
+        pass
+    for bad in ({"remind_at": future}, {"title": "x", "remind_at": "明天"}):
+        try:
+            server.create_reminders(emp, bad)
+            raise AssertionError(f"应拒绝 {bad}")
+        except ValueError:
+            pass
+    # 权限隔离：员工二看不到、动不了员工的提醒；管理员看全部
+    assert not [x for x in server.list_reminders(emp2)["reminders"]
+                if x["user_name"] == "提醒员工"]
+    assert [x for x in server.list_reminders(admin)["reminders"]
+            if x["user_name"] == "提醒员工"]
+    try:
+        server.complete_reminder(emp2, r1["ids"][0])
+        raise AssertionError("他人提醒不应能完成")
+    except PermissionError:
+        pass
+    # 延期：删旧生新（新 id、新时间、旧行不存在）
+    new_at = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d") + " 14:00"
+    sn = server.snooze_reminder(emp, r1["ids"][0], new_at)
+    assert sn["id"] != r1["ids"][0] and sn["remind_at"] == new_at
+    ids_now = [x["id"] for x in server.list_reminders(emp)["reminders"]]
+    assert r1["ids"][0] not in ids_now and sn["id"] in ids_now
+    # 编辑
+    ed = server.edit_reminder(emp, sn["id"], {"title": "改过的标题",
+                                              "remind_at": future})
+    assert ed["remind_at"] == future
+    # 完成：彻底删除，关联事项不动
+    server.complete_reminder(emp, r2["ids"][0])
+    assert r2["ids"][0] not in [x["id"] for x in
+                                server.list_reminders(emp)["reminders"]]
+    with server.db() as c:
+        assert c.execute("SELECT id FROM items WHERE id=?", (iid,)).fetchone()
+    # HTTP 链路：登录后建/查/延期/完成
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    def req(method, path, body=None, cookie=""):
+        r = urllib.request.Request(
+            base + path, method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Content-Type": "application/json", "Cookie": cookie})
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read() or b"{}"), resp.headers
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}"), e.headers
+    try:
+        code, d, _h = req("GET", "/api/reminders")
+        assert code == 401, (code, d)
+        code, d, h = req("POST", "/api/auth/login",
+                         {"name": "提醒员工", "password": "pass-1234"})
+        assert code == 200, (code, d)
+        ck = h.get("Set-Cookie", "").split(";")[0]
+        code, d, _h = req("POST", "/api/reminders",
+                          {"title": "HTTP提醒", "remind_at": past}, cookie=ck)
+        assert code == 200 and d["ids"], (code, d)
+        rid = d["ids"][0]
+        code, d, _h = req("GET", "/api/reminders", cookie=ck)
+        assert code == 200 and d["due_count"] >= 1, (code, d)
+        code, d, _h = req("POST", "/api/reminders/snooze",
+                          {"id": rid, "remind_at": future}, cookie=ck)
+        assert code == 200 and d["id"] != rid, (code, d)
+        code, d, _h = req("POST", "/api/reminders/complete",
+                          {"id": d["id"]}, cookie=ck)
+        assert code == 200, (code, d)
+    finally:
+        srv.shutdown()
+    # 前端：通知中心/月历标记/当天面板/延期完成文案，员工界面无管理员痕迹新增
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    for must in ("通知中心", "bellbadge", "openDay", "新建提醒", "勾选",
+                 "确认延期", "已完成", "remCountsByDate", "loadReminders",
+                 "到期未处理"):
+        assert must in html, f"前端缺 {must}"
+    return "手动/勾选创建、到期计数、延期删旧生新、完成删除、权限隔离、HTTP链路"
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -937,6 +1055,7 @@ def main():
     check("Windows兼容/单包", t_windows_compat)
     check("顶栏固定/快递100查询", t_toolbar_express)
     check("转位只读/程序固定目录", t_translocation_fixed_app)
+    check("月历日程提醒/通知中心", t_reminders)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

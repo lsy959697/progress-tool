@@ -1,1 +1,1 @@
-{"version": "1.8.14", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "快递查询状态码映射按快递100官方文档修正（待清关/已清关/已退回/拒签等），错误提示按官方错误码细化（授权/电话/无结果/签名/额度）"}
+{"version": "1.8.15", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "月历日程提醒：点任意日期看当天事项并创建提醒（手动任务或勾选现有事项，设时分），右上角通知中心红点显示到期数，延期删旧生新、完成彻底删除，到点页面提醒"}

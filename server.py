@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.14"
+VERSION = "1.8.15"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -535,6 +535,11 @@ def init_db():
         c.execute("""CREATE TABLE IF NOT EXISTS notifications(
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_name TEXT NOT NULL,
             text TEXT DEFAULT '', created TEXT DEFAULT '', is_read INTEGER DEFAULT 0)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS reminders(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_name TEXT NOT NULL,
+            title TEXT DEFAULT '', note TEXT DEFAULT '',
+            item_db_id INTEGER DEFAULT 0,
+            remind_at TEXT NOT NULL, created TEXT DEFAULT '')""")
         c.execute("""CREATE TABLE IF NOT EXISTS handovers(
             id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT DEFAULT '',
             to_user TEXT DEFAULT '', scope TEXT DEFAULT 'active',
@@ -1090,6 +1095,141 @@ def list_notifications(user):
             (user["name"],))]
     return {"notifications": rows,
             "unread": sum(1 for r in rows if not r["is_read"])}
+
+
+# ---------- 日程提醒（月历） ----------
+# 提醒按账号隔离：员工只看/只动自己的；管理员可看全部（标注归属）并处理。
+# 完成=彻底删除提醒行；延期=删旧行、在新时间生成新行；关联事项本身不动。
+
+def parse_remind_at(value):
+    v = str(value or "").strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(v, fmt).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+    raise ValueError("提醒时间格式不对，请选日期和时分")
+
+
+def _reminder_public(c, r):
+    d = dict(r)
+    d["item"] = None
+    if d.get("item_db_id"):
+        it = c.execute("SELECT * FROM items WHERE id=?",
+                       (d["item_db_id"],)).fetchone()
+        if it:
+            d["item"] = {"id": it["id"], "item_id": it["item_id"] or "",
+                         "subject": it["subject"] or "",
+                         "category": it["category"] or "",
+                         "title": it["title"] or "", "node": it["node"] or "",
+                         "waiting": it["waiting"] or "",
+                         "owner": it["owner"] or "",
+                         "ended": (it["force_end"] or "").strip() == "结束"}
+    return d
+
+
+def list_reminders(user):
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with db() as c:
+        if is_admin(user):
+            rows = c.execute(
+                "SELECT * FROM reminders ORDER BY remind_at, id").fetchall()
+        else:
+            rows = c.execute(
+                "SELECT * FROM reminders WHERE user_name=? "
+                "ORDER BY remind_at, id", (user["name"],)).fetchall()
+        out = [_reminder_public(c, r) for r in rows]
+    for d in out:
+        d["due"] = d["remind_at"] <= now
+        d["mine"] = d["user_name"] == user["name"]
+    return {"reminders": out, "now": now,
+            "due_count": sum(1 for d in out if d["due"])}
+
+
+def create_reminders(user, data):
+    remind_at = parse_remind_at(data.get("remind_at"))
+    title = str(data.get("title") or "").strip()[:200]
+    note = str(data.get("note") or "").strip()[:500]
+    item_ids = data.get("item_ids") or []
+    if not isinstance(item_ids, list):
+        raise ValueError("事项选择格式不对")
+    ids = []
+    for x in item_ids:
+        try:
+            ids.append(int(x))
+        except (TypeError, ValueError):
+            raise ValueError("事项选择格式不对")
+    if not ids and not title:
+        raise ValueError("填一个提醒标题，或勾选要跟进的事项")
+    created = []
+    with db() as c:
+        if ids:
+            visible = {i["id"]: i for i in visible_items(list_items(c), user)}
+            for iid in ids:
+                it = visible.get(iid)
+                if not it:
+                    raise PermissionError("勾选的事项不存在或不在你的可见范围内")
+                cur = c.execute(
+                    "INSERT INTO reminders(user_name,title,note,item_db_id,"
+                    "remind_at,created) VALUES(?,?,?,?,?,?)",
+                    (user["name"], title or it["title"] or it["item_id"],
+                     note, iid, remind_at, _now()))
+                created.append(cur.lastrowid)
+        else:
+            cur = c.execute(
+                "INSERT INTO reminders(user_name,title,note,item_db_id,"
+                "remind_at,created) VALUES(?,?,?,?,?,?)",
+                (user["name"], title, note, 0, remind_at, _now()))
+            created.append(cur.lastrowid)
+    return {"ok": True, "ids": created, "remind_at": remind_at}
+
+
+def _get_reminder(c, user, rid):
+    try:
+        rid = int(rid)
+    except (TypeError, ValueError):
+        raise ValueError("提醒不存在")
+    r = c.execute("SELECT * FROM reminders WHERE id=?", (rid,)).fetchone()
+    if not r:
+        raise ValueError("提醒不存在（可能已完成或已延期）")
+    if not is_admin(user) and r["user_name"] != user["name"]:
+        raise PermissionError("只能处理自己的提醒")
+    return r
+
+
+def snooze_reminder(user, rid, remind_at):
+    """延期：删除当天这条，自动在新时间生成一条（新 id）。"""
+    new_at = parse_remind_at(remind_at)
+    with db() as c:
+        r = _get_reminder(c, user, rid)
+        c.execute("DELETE FROM reminders WHERE id=?", (r["id"],))
+        cur = c.execute(
+            "INSERT INTO reminders(user_name,title,note,item_db_id,"
+            "remind_at,created) VALUES(?,?,?,?,?,?)",
+            (r["user_name"], r["title"], r["note"], r["item_db_id"],
+             new_at, _now()))
+        return {"ok": True, "id": cur.lastrowid, "remind_at": new_at}
+
+
+def complete_reminder(user, rid):
+    """已完成：彻底删除提醒；关联事项本身不动。"""
+    with db() as c:
+        r = _get_reminder(c, user, rid)
+        c.execute("DELETE FROM reminders WHERE id=?", (r["id"],))
+    return {"ok": True, "deleted": int(rid)}
+
+
+def edit_reminder(user, rid, data):
+    with db() as c:
+        r = _get_reminder(c, user, rid)
+        title = str(data.get("title", r["title"]) or "").strip()[:200]
+        note = str(data.get("note", r["note"]) or "").strip()[:500]
+        remind_at = parse_remind_at(data.get("remind_at") or r["remind_at"])
+        if not title and not r["item_db_id"]:
+            raise ValueError("提醒标题不能为空")
+        c.execute("UPDATE reminders SET title=?,note=?,remind_at=? WHERE id=?",
+                  (title, note, remind_at, r["id"]))
+    return {"ok": True, "id": int(rid), "remind_at": remind_at}
 
 
 def handover(admin, from_name, to_name, scope="active"):
@@ -2568,6 +2708,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"transfers": list_transfers(user),
                                 "pending": sum(1 for t in list_transfers(user)
                                                if t["status"] == "pending")})
+            elif path == "/api/reminders":
+                user = self.require_user()
+                if not user:
+                    return
+                self.send_json(list_reminders(user))
             elif path == "/api/notifications":
                 user = self.require_user()
                 if not user:
@@ -2841,6 +2986,28 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute("UPDATE notifications SET is_read=1 WHERE user_name=?",
                               (user["name"],))
                 self.send_json({"ok": True})
+            elif path == "/api/reminders":
+                user = self.require_user()
+                if not user:
+                    return
+                try:
+                    self.send_json(create_reminders(user, self.read_json()))
+                except PermissionError as e:
+                    self.send_json({"error": str(e)}, 403)
+            elif path in ("/api/reminders/snooze", "/api/reminders/complete",
+                          "/api/reminders/delete"):
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.read_json()
+                try:
+                    if path.endswith("/snooze"):
+                        self.send_json(snooze_reminder(
+                            user, data.get("id"), data.get("remind_at")))
+                    else:
+                        self.send_json(complete_reminder(user, data.get("id")))
+                except PermissionError as e:
+                    self.send_json({"error": str(e)}, 403)
             elif path == "/api/handover":
                 user = self.require_user(admin=True)
                 if not user:
@@ -2973,7 +3140,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         path = urlparse(self.path).path
         try:
-            if path == "/api/subjects":
+            if path.startswith("/api/reminders/"):
+                user = self.require_user()
+                if not user:
+                    return
+                try:
+                    self.send_json(edit_reminder(
+                        user, path.rsplit("/", 1)[1], self.read_json()))
+                except PermissionError as e:
+                    self.send_json({"error": str(e)}, 403)
+            elif path == "/api/subjects":
                 if not self.require_user(admin=True):
                     return
                 data = self.read_json()
