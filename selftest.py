@@ -748,6 +748,60 @@ def t_windows_compat():
     return "bat ASCII/CRLF/Python探测/商店假python/重复启动/换行修复/Win自重启/OneDrive迁移/单包无数据"
 
 
+def t_toolbar_express():
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    # 顶栏静态置顶、不悬浮遮挡
+    assert ".toolbar{position:static" in html, "顶栏应为静态栏"
+    assert ".toolbar{position:sticky" not in html and "backdrop-filter:blur(22px)" not in html.split(".toolbar{")[1].split("}")[0]
+    assert "快递100查询" in html and 'id="expressModal"' in html
+    assert "phone_tail" in html and "exHistory" in html  # 历史只存后四位
+    # 无 key 兜底
+    server.save_config(clear_kuaidi=True)
+    r = server.query_express("SF1234567890", "13800001234")
+    assert r["configured"] is False and r["com"] == "shunfeng", r
+    assert "kuaidi100.com/chaxun" in r["fallback_url"] and "SF1234567890" in r["fallback_url"]
+    assert r["phone_tail"] == "1234"
+    # mock 官方返回解析/状态映射
+    mock = {"status": "200", "state": "5", "ischeck": "0", "com": "shunfeng",
+            "nu": "SF1234567890", "message": "ok",
+            "data": [{"ftime": "2027-01-01 18:00:00", "context": "快件派送中", "status": "派件"},
+                     {"ftime": "2027-01-01 08:00:00", "context": "快件到达网点", "status": "在途"}]}
+    pr = server.parse_kuaidi_response(mock, "SF1234567890", "shunfeng")
+    assert pr["status_text"] == "派送中" and pr["company"] == "顺丰速运", pr
+    assert pr["latest"]["context"] == "快件派送中" and len(pr["tracks"]) == 2
+    signed = server.parse_kuaidi_response({**mock, "state": "3"}, "SF1", "shunfeng")
+    assert signed["status_text"] == "已签收"
+    # 配置后 mock HTTP：验签名与 phone 后四位
+    server.save_config(kuaidi_customer="CUSTTEST01", kuaidi_key="KEYTEST01")
+    assert server.kuaidi_config_public()["configured"] is True
+    assert "KEYTEST01" not in json.dumps(server.kuaidi_config_public())
+    seen = {}
+    orig = server._kuaidi_http
+    def fake(url, form=None, timeout=20):
+        seen["url"], seen["form"] = url, form
+        return mock
+    server._kuaidi_http = fake
+    try:
+        r2 = server.query_express("SF1234567890", "13800001234")
+    finally:
+        server._kuaidi_http = orig
+    assert r2["status_text"] == "派送中" and r2["phone_tail"] == "1234"
+    param = json.loads(seen["form"]["param"])
+    assert param == {"com": "shunfeng", "num": "SF1234567890", "phone": "1234"}, param
+    import hashlib as _h
+    expect = _h.md5((seen["form"]["param"] + "KEYTEST01" + "CUSTTEST01").encode()).hexdigest().upper()
+    assert seen["form"]["sign"] == expect and seen["form"]["customer"] == "CUSTTEST01"
+    # 顺丰无手机号报错
+    try:
+        server.query_express("SF1234567890", "")
+        raise AssertionError("顺丰无手机号应报错")
+    except ValueError as e:
+        assert "手机号" in str(e)
+    server.save_config(clear_kuaidi=True)
+    return "顶栏静态不遮挡/无key官网兜底/mock轨迹状态映射/签名+后四位/历史只存尾号"
+
+
+
 def main():
     print(f"—— 回归测试 v{server.VERSION}（临时目录 {tmp}）——")
     check("启动自检", t_selfcheck)
@@ -769,6 +823,7 @@ def main():
     check("更新后脚本执行权限", t_update_script_permissions)
     check("固定数据目录迁移/app打包", t_data_migration_app)
     check("Windows兼容/单包", t_windows_compat)
+    check("顶栏固定/快递100查询", t_toolbar_express)
     failed = [r for r in RESULTS if not r[0]]
     print(f"—— 结果：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过"
           + (f"，失败：{[f[1] for f in failed]}" if failed else "，全部通过") + " ——")

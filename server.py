@@ -8,9 +8,9 @@ from collections import deque
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, unquote, urlencode, quote
 
-VERSION = "1.8.10"
+VERSION = "1.8.11"
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "vendor"))  # 内置 openpyxl，免安装
 # 数据统一存固定目录 ~/.progress-ledger/（Windows %USERPROFILE%\.progress-ledger），
@@ -1733,6 +1733,8 @@ def _write_config_file(cfg):
 def load_config():
     cfg = dict(AI_DEFAULTS)
     cfg["api_key"] = ""
+    cfg["kuaidi_customer"] = ""
+    cfg["kuaidi_key"] = ""
     cfg["update_url"] = os.environ.get("LEDGER_UPDATE_URL", DEFAULT_UPDATE_URL)
     data = _read_config_file(CONFIG_PATH)
     # 首次迁移：固定位置没 key、旧程序目录 config.json 有，则把旧配置迁到固定位置。
@@ -1749,13 +1751,14 @@ def load_config():
                 data = merged
             except OSError:
                 data = merged  # 写不进去也先用旧 key，本次运行不丢
-    for k in ("api_key", "model", "base_url", "update_url"):
+    for k in ("api_key", "model", "base_url", "update_url", "kuaidi_customer", "kuaidi_key"):
         if str(data.get(k, "")).strip():
             cfg[k] = str(data[k]).strip()
     return cfg
 
 
-def save_config(api_key=None, model=None, base_url=None, clear_key=False, update_url=None):
+def save_config(api_key=None, model=None, base_url=None, clear_key=False, update_url=None,
+                kuaidi_customer=None, kuaidi_key=None, clear_kuaidi=False):
     cfg = load_config()
     if clear_key:
         cfg["api_key"] = ""
@@ -1767,6 +1770,13 @@ def save_config(api_key=None, model=None, base_url=None, clear_key=False, update
         cfg["base_url"] = base_url.strip().rstrip("/")
     if update_url is not None:
         cfg["update_url"] = update_url.strip()
+    if clear_kuaidi:
+        cfg["kuaidi_customer"] = ""
+        cfg["kuaidi_key"] = ""
+    if kuaidi_customer:
+        cfg["kuaidi_customer"] = kuaidi_customer.strip()
+    if kuaidi_key:
+        cfg["kuaidi_key"] = kuaidi_key.strip()
     _write_config_file(cfg)
     return cfg
 
@@ -1778,6 +1788,169 @@ def ai_config_public():
             "model": cfg["model"], "base_url": cfg["base_url"],
             "config_path": str(CONFIG_PATH),
             "update_url": cfg.get("update_url", DEFAULT_UPDATE_URL), "version": VERSION}
+
+
+
+# ---------- 快递100 查询 ----------
+# 官方实时查询 API 需企业版 customer + key（api.kuaidi100.com 文档）：
+# POST https://poll.kuaidi100.com/poll/query.do，sign=MD5(param+key+customer) 大写；
+# 智能识别 GET https://www.kuaidi100.com/autonumber/auto?num=&key= 返回 comCode；
+# 顺丰/顺丰快运/中通 phone 必填（收寄件人手机号，可只传后四位）。
+# 无 key 时不抓官网接口绕验证码，只给官网查询页兜底链接。
+KUAIDI_COMPANIES = {
+    "shunfeng": "顺丰速运", "zhongtong": "中通快递", "yuantong": "圆通速递",
+    "yunda": "韵达快递", "shentong": "申通快递", "jtexpress": "极兔速递",
+    "jd": "京东物流", "ems": "EMS", "youzhengguonei": "邮政包裹",
+    "debangwuliu": "德邦快递", "kuayue": "跨越速运", "annengwuliu": "安能物流",
+    "zhaijisong": "宅急送", "tiantian": "天天快递", "suning": "苏宁物流",
+    "cainiao": "菜鸟速递", "fengwang": "丰网速运", "chinasf": "顺丰快运",
+}
+KUAIDI_STATE = {"0": "在途", "1": "已揽收", "2": "疑难件", "3": "已签收",
+                "4": "退签", "5": "派送中", "6": "退回中", "7": "转投",
+                "8": "清关中", "9": "拒签", "10": "待揽收", "11": "派送异常",
+                "12": "已退回", "13": "已签收（代签）", "14": "已拒收"}
+# 单号前缀本地猜测（仅无 key 兜底/识别失败时提示，以快递100识别为准）
+KUAIDI_PREFIX = [("SF", "shunfeng"), ("YT", "yuantong"), ("YD", "yunda"),
+                 ("JT", "jtexpress"), ("JD", "jd"), ("EMS", "ems"),
+                 ("DB", "debangwuliu"), ("KY", "kuayue"), ("ZTO", "zhongtong"),
+                 ("STO", "shentong"), ("ANE", "annengwuliu")]
+
+
+def kuaidi_config_public():
+    cfg = load_config()
+    return {"configured": bool(cfg.get("kuaidi_customer") and cfg.get("kuaidi_key")),
+            "customer_tail": (cfg.get("kuaidi_customer") or "")[-4:],
+            "key_tail": (cfg.get("kuaidi_key") or "")[-4:],
+            "config_path": str(CONFIG_PATH)}
+
+
+def guess_kuaidi_com(num):
+    up = str(num or "").strip().upper()
+    for pre, com in KUAIDI_PREFIX:
+        if up.startswith(pre):
+            return com
+    return ""
+
+
+def kuaidi_fallback_url(num, com=""):
+    url = "https://www.kuaidi100.com/chaxun?nu=" + quote(str(num).strip())
+    if com:
+        url += "&com=" + quote(com)
+    return url
+
+
+def parse_kuaidi_response(data, num="", com=""):
+    """把快递100实时查询返回解析成前端结构；data 为官方 JSON dict。"""
+    if not isinstance(data, dict):
+        raise ValueError("快递100返回结构异常，请稍后重试")
+    com = str(data.get("com") or com or "")
+    tracks = []
+    for t in data.get("data") or []:
+        if isinstance(t, dict):
+            tracks.append({"time": str(t.get("ftime") or t.get("time") or ""),
+                           "context": str(t.get("context") or ""),
+                           "status": str(t.get("status") or "")})
+    state = str(data.get("state") or "")
+    status_text = KUAIDI_STATE.get(state, "")
+    if not status_text and tracks:
+        status_text = tracks[0]["status"] or "运输中"
+    if str(data.get("ischeck")) == "1" and not status_text:
+        status_text = "已签收"
+    return {"ok": True, "configured": True, "num": str(data.get("nu") or num),
+            "com": com, "company": KUAIDI_COMPANIES.get(com, com or "未知公司"),
+            "state": state, "status_text": status_text or "运输中",
+            "latest": tracks[0] if tracks else None, "tracks": tracks,
+            "message": str(data.get("message") or ""),
+            "fallback_url": kuaidi_fallback_url(num, com)}
+
+
+def _kuaidi_http(url, form=None, timeout=20):
+    body = urlencode(form).encode() if form is not None else None
+    req = urllib.request.Request(
+        url, data=body, method="POST" if body is not None else "GET",
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "User-Agent": "ProgressLedger/1.8"})
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return json.loads(resp.read().decode("utf-8", "ignore"))
+    except urllib.error.URLError as e:
+        if "CERTIFICATE_VERIFY_FAILED" not in str(getattr(e, "reason", e)):
+            raise
+        cmd = [shutil.which("curl") or shutil.which("curl.exe") or "curl",
+               "-sS", "-m", str(timeout)]
+        if body is not None:
+            cmd += ["-X", "POST", "--data-binary", "@-"]
+        cmd.append(url)
+        r = subprocess.run(cmd, input=body, capture_output=True, timeout=timeout + 10)
+        if r.returncode != 0:
+            raise ValueError("连接快递100失败（证书校验）："
+                             + r.stderr.decode(errors="ignore")[:200])
+        return json.loads(r.stdout.decode("utf-8", "ignore"))
+
+
+def query_express(num, phone="", com=""):
+    num = re.sub(r"\s+", "", str(num or ""))
+    if not re.fullmatch(r"[A-Za-z0-9\-]{6,40}", num):
+        raise ValueError("单号格式不对：应为 6–40 位字母/数字")
+    digits = re.sub(r"\D", "", str(phone or ""))
+    phone_tail = digits[-4:] if len(digits) >= 4 else ""
+    if digits and len(digits) < 4:
+        raise ValueError("手机号至少填后四位")
+    cfg = load_config()
+    customer, key = cfg.get("kuaidi_customer", ""), cfg.get("kuaidi_key", "")
+    com = str(com or "").strip().lower() or guess_kuaidi_com(num)
+    if not (customer and key):
+        return {"ok": False, "configured": False, "num": num, "com": com,
+                "company": KUAIDI_COMPANIES.get(com, ""),
+                "phone_tail": phone_tail,
+                "fallback_url": kuaidi_fallback_url(num, com),
+                "message": "还没配置快递100企业版 customer/key，无法在工具内自动查询；"
+                           "点下方按钮打开快递100官网查询（顺丰等需填手机号后四位）。"
+                           "配置后即可在工具内直接看状态和轨迹。"}
+    # 自动识别快递公司（官方智能识别接口）
+    if not com:
+        try:
+            auto = _kuaidi_http("https://www.kuaidi100.com/autonumber/auto?"
+                                + urlencode({"num": num, "key": key}))
+            if isinstance(auto, list) and auto and isinstance(auto[0], dict):
+                com = str(auto[0].get("comCode") or "").lower()
+        except Exception:
+            com = ""
+    if not com:
+        raise ValueError("没识别出快递公司，请在弹窗里手动选择公司后重试")
+    if com in ("shunfeng", "chinasf", "zhongtong") and not phone_tail:
+        raise ValueError(f"{KUAIDI_COMPANIES.get(com, com)}查询必须填收/寄件人手机号（至少后四位）")
+    param_obj = {"com": com, "num": num}
+    if phone_tail:
+        param_obj["phone"] = phone_tail
+    param = json.dumps(param_obj, ensure_ascii=False, separators=(",", ":"))
+    sign = hashlib.md5((param + key + customer).encode()).hexdigest().upper()
+    try:
+        data = _kuaidi_http("https://poll.kuaidi100.com/poll/query.do",
+                            {"customer": customer, "sign": sign, "param": param})
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"连接快递100失败（网络/超时）：{getattr(e, 'reason', e)}，"
+                         "可点官网查询兜底")
+    if isinstance(data, dict) and str(data.get("status")) not in ("200", "1", "") \
+            and not data.get("data"):
+        msg = str(data.get("message") or "查询失败")
+        code = str(data.get("status") or data.get("returnCode") or "")
+        hint = ""
+        if code == "408" or "验证码" in msg or "电话" in msg:
+            hint = "（顺丰/中通请核对手机号后四位）"
+        elif code in ("401", "403", "503") or "签名" in msg or "授权" in msg:
+            hint = "（请检查快递100 customer/key 配置）"
+        raise ValueError(f"快递100：{msg}{hint}。也可打开官网查询兜底")
+    result = parse_kuaidi_response(data, num, com)
+    result["phone_tail"] = phone_tail
+    return result
 
 
 def ledger_summary_for_ai(user=None):
@@ -2341,6 +2514,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.require_user():
                     return
                 self.send_json(ai_config_public())
+            elif path == "/api/express/config":
+                if not self.require_user():
+                    return
+                self.send_json(kuaidi_config_public())
             elif path == "/api/version":
                 self.send_json({"version": VERSION})
             elif path == "/api/update/check":
@@ -2602,6 +2779,26 @@ class Handler(BaseHTTPRequestHandler):
                             clear_key=bool(data.get("clear_key")),
                             update_url=data.get("update_url"))
                 self.send_json(ai_config_public())
+            elif path == "/api/express/config":
+                if not self.require_user(admin=True):
+                    return
+                data = self.read_json()
+                save_config(kuaidi_customer=data.get("customer"),
+                            kuaidi_key=data.get("key"),
+                            clear_kuaidi=bool(data.get("clear")))
+                self.send_json(kuaidi_config_public())
+            elif path == "/api/express/query":
+                if not self.require_user():
+                    return
+                data = self.read_json()
+                try:
+                    self.send_json(query_express(data.get("num"), data.get("phone"),
+                                                 data.get("com")))
+                except ValueError as e:
+                    self.send_json({"error": redact(str(e)),
+                                    "fallback_url": kuaidi_fallback_url(
+                                        re.sub(r"\s+", "", str(data.get("num") or "")),
+                                        str(data.get("com") or "").lower())}, 400)
             elif path == "/api/ai/recognize":
                 user = self.require_user()
                 if not user:

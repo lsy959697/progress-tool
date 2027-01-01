@@ -9,11 +9,11 @@
 --line:#38383a;--greenbg:#12351d;--yellow:#3d3410;--red:#3d1414;--redtext:#ff9d94}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
 background:var(--bg);color:var(--text)}
-.toolbar{position:sticky;top:12px;z-index:30;margin:12px auto;max-width:1480px;padding:10px 14px;
-display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-radius:28px;
-background:color-mix(in srgb,var(--card) 65%,transparent);backdrop-filter:blur(22px) saturate(1.8);
--webkit-backdrop-filter:blur(22px) saturate(1.8);border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
-box-shadow:0 8px 32px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.5)}
+/* 顶栏固定在页面顶端（文档流内静态栏），不悬浮、不遮挡下方内容 */
+.toolbar{position:static;margin:0 auto;max-width:1480px;padding:12px 16px;
+display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-radius:0 0 28px 28px;
+background:var(--card);border:1px solid var(--line);border-top:none;
+box-shadow:0 1px 0 var(--line)}
 .toolbar h1{font-size:19px;margin:0 6px 0 4px;letter-spacing:.02em}
 .spacer{flex:1}
 button,.btn{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;
@@ -172,7 +172,7 @@ border-radius:14px;padding:10px 14px;margin:8px 0}
 @media(max-width:1080px){.dash{grid-template-columns:1fr}.distgrid{grid-template-columns:1fr 1fr}}
 @media(max-width:760px){#filterPanel{left:3vw!important;right:3vw;width:auto}}
 @media(max-width:760px){
- .toolbar{margin:10px;border-radius:24px;padding:10px 12px}
+ .toolbar{margin:0;border-radius:0 0 24px 24px;padding:10px 12px}
  .toolbar h1{font-size:17px;width:100%}
  main{padding:2px 10px 48px}
  .dash{grid-template-columns:1fr}
@@ -217,11 +217,21 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 .guidecheck input{margin-right:7px}
 @media(max-width:760px){.guidegrid,.guidecheck{grid-template-columns:1fr}}
 .upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+.exform{display:grid;gap:10px;margin-top:10px}
+.exform input,.exform select{padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);font-size:15px;width:100%}
+.exstatus{font-size:22px;font-weight:700;margin:12px 0 2px}
+.extrack{border-left:2px solid var(--line);margin:12px 0 4px 6px;padding-left:16px;display:grid;gap:12px}
+.extrack div{position:relative}
+.extrack div::before{content:"";position:absolute;left:-21px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--line)}
+.extrack div:first-child::before{background:var(--accent)}
+.extrack .t{color:var(--muted);font-size:12.5px}
+.exhist{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 </style></head><body>
 <div class="toolbar">
   <h1>项目台账</h1>
   <button class="primary" onclick="openDrawer()">＋ 新建事项</button>
   <button class="primary" onclick="openInbox()">数据引入</button>
+  <button onclick="openExpress()">快递100查询</button>
   <button onclick="openGuide()">首次使用指南</button>
   <button id="importBtn" data-admin-only onclick="document.getElementById('excelFile').click()">导入 Excel 台账</button>
   <input type="file" id="excelFile" data-admin-only accept=".xlsx" hidden onchange="importExcel(this)">
@@ -416,6 +426,35 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
   <h2>员工统计 <span class="muted" id="empStatsSub"></span></h2>
   <div id="empStatsBody"><p class="muted">正在读取…</p></div>
   <div style="margin-top:16px"><button onclick="closeModal('empStatsModal')">关闭</button></div>
+</div></div>
+<div class="modal" id="expressModal"><div class="sheet">
+  <h2>快递100查询</h2>
+  <p class="muted">输入单号查询运输状态。顺丰、中通需填收/寄件人手机号，填后四位即可；手机号不保存明文。</p>
+  <div class="exform">
+    <input id="exNum" placeholder="快递单号" autocomplete="off"
+      onkeydown="if(event.key==='Enter')queryExpress()">
+    <input id="exPhone" placeholder="手机号（可只填后四位，顺丰/中通必填）" inputmode="numeric" autocomplete="off"
+      onkeydown="if(event.key==='Enter')queryExpress()">
+    <select id="exCom"><option value="">自动识别快递公司</option></select>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="primary" id="exBtn" onclick="queryExpress()">查询状态</button>
+      <button onclick="closeModal('expressModal')">关闭</button>
+    </div>
+  </div>
+  <div id="exHist"></div>
+  <div id="exResult"></div>
+  <details id="exSettings" data-admin-only style="margin-top:16px">
+    <summary style="cursor:pointer">快递100 API 设置（customer / key）<span class="muted" id="exCfgState"></span></summary>
+    <div class="exform">
+      <input id="exCustomer" placeholder="快递100企业版 customer（留空不改）" autocomplete="off">
+      <input id="exKey" type="password" placeholder="快递100企业版 key（留空不改）" autocomplete="off">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button onclick="saveExpressConfig()">保存设置</button>
+        <button style="color:var(--redtext)" onclick="clearExpressConfig()">清除配置</button>
+      </div>
+      <p class="muted">在快递100 API 开放平台（api.kuaidi100.com）开通企业版后获取 customer 与 key，固定存本机配置文件，更新不丢。没配置时点查询会给出官网查询入口。</p>
+    </div>
+  </details>
 </div></div>
 <div class="modal" id="settingsModal"><div class="sheet">
   <h2 id="settingsTitle">设置</h2>
@@ -1353,6 +1392,68 @@ async function showValidate(){
       <span class="${i.days>=7?"err":"warn"}">${i.days} 天</span>
       <span class="muted">等 ${esc(i.waiting)}</span></span></div>`);
   openModal("infoModal");
+}
+
+// ---------- 快递100查询 ----------
+const EX_COMPANIES={shunfeng:"顺丰速运",zhongtong:"中通快递",yuantong:"圆通速递",yunda:"韵达快递",
+shentong:"申通快递",jtexpress:"极兔速递",jd:"京东物流",ems:"EMS",debangwuliu:"德邦快递",
+kuayue:"跨越速运",annengwuliu:"安能物流",zhaijisong:"宅急送",tiantian:"天天快递",suning:"苏宁物流"};
+function exHistory(){try{return JSON.parse(localStorage.getItem("exHistory")||"[]")}catch(e){return[]}}
+function exSaveHistory(num,com,phoneTail){
+  const h=exHistory().filter(x=>x.num!==num);
+  h.unshift({num,com:com||"",phone_tail:phoneTail||"",at:Date.now()});
+  localStorage.setItem("exHistory",JSON.stringify(h.slice(0,8)));}
+function renderExHistory(){
+  const h=exHistory();
+  $("exHist").innerHTML=h.length?`<p class="muted" style="margin:12px 0 0">最近查询（点选重查）</p>
+    <div class="exhist">${h.map((x,i)=>`<button onclick="exRecall(${i})">${esc(x.num)}${x.com?" · "+esc(EX_COMPANIES[x.com]||x.com):""}</button>`).join("")}</div>`:"";}
+function exRecall(i){const x=exHistory()[i];if(!x)return;
+  $("exNum").value=x.num;$("exPhone").value=x.phone_tail||"";$("exCom").value=x.com||"";queryExpress();}
+async function openExpress(){
+  const sel=$("exCom");
+  if(sel.options.length<2)for(const[k,v]of Object.entries(EX_COMPANIES)){
+    const o=document.createElement("option");o.value=k;o.textContent=v;sel.appendChild(o);}
+  openModal("expressModal");renderExHistory();
+  try{const c=await api("/api/express/config");
+    $("exCfgState").textContent=c.configured?`（已配置 …${c.key_tail}）`:"（未配置）";
+  }catch(e){}
+  setTimeout(()=>$("exNum").focus(),50);}
+async function saveExpressConfig(){
+  const c=await api("/api/express/config",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({customer:$("exCustomer").value.trim(),key:$("exKey").value.trim()})});
+  $("exCustomer").value="";$("exKey").value="";
+  $("exCfgState").textContent=c.configured?`（已配置 …${c.key_tail}）`:"（未配置）";
+  toast(c.configured?"快递100设置已保存":"已保存，但 customer/key 还没填全");}
+async function clearExpressConfig(){
+  await api("/api/express/config",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({clear:true})});
+  $("exCfgState").textContent="（未配置）";toast("快递100配置已清除");}
+async function queryExpress(){
+  const num=$("exNum").value.trim(),phone=$("exPhone").value.trim(),com=$("exCom").value;
+  if(!num){toast("先填快递单号");return}
+  const btn=$("exBtn");btn.disabled=true;btn.textContent="查询中…";
+  $("exResult").innerHTML='<p class="muted">正在查询运输状态…</p>';
+  try{
+    const r=await api("/api/express/query",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({num,phone,com})});
+    exSaveHistory(r.num||num,r.com||com,r.phone_tail||phone.replace(/\D/g,"").slice(-4));
+    renderExHistory();
+    if(!r.configured){
+      $("exResult").innerHTML=`<p>${esc(r.message)}</p>
+        ${r.company?`<p class="muted">识别公司：${esc(r.company)}</p>`:""}
+        <a class="btn primary" href="${esc(r.fallback_url)}" target="_blank" rel="noopener">打开快递100官网查询</a>`;
+      return;}
+    const tracks=(r.tracks||[]).map(t=>`<div><div class="t">${esc(t.time)}</div><div>${esc(t.context)}</div></div>`).join("");
+    $("exResult").innerHTML=`
+      <div class="exstatus">${esc(r.status_text)}</div>
+      <p class="muted" style="margin:0">${esc(r.company)} · ${esc(r.num)}</p>
+      ${r.latest?`<p>最新：${esc(r.latest.context)}<br><span class="muted">${esc(r.latest.time)}</span></p>`:""}
+      ${tracks?`<div class="extrack">${tracks}</div>`:'<p class="muted">暂无轨迹明细</p>'}
+      <a class="btn" href="${esc(r.fallback_url)}" target="_blank" rel="noopener">在快递100官网查看</a>`;
+  }catch(e){
+    $("exResult").innerHTML=`<p class="err">${esc(e.message)}</p>
+      <a class="btn" href="https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(num)}" target="_blank" rel="noopener">打开快递100官网查询</a>`;
+  }finally{btn.disabled=false;btn.textContent="查询状态";}
 }
 document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{
   if(e.target===m)m.classList.remove("open")}));

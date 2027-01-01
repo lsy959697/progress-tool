@@ -1,1 +1,1 @@
-{"version": "1.8.10", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "Mac app 包修复「已损坏」：Mach-O 启动器+ad-hoc 签名，更新后自动重签名；交付包改名 progress-mac.zip"}
+{"version": "1.8.11", "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main", "notes": "顶栏固定顶端不悬浮遮挡；新增快递100查询（单号+手机号后四位，配置企业版customer/key后工具内看状态轨迹，无key官网兜底）"}
