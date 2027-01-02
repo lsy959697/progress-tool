@@ -1196,6 +1196,8 @@ def t_materials():
                  "progress-materials", "Git 历史"):
         assert must in html, f"前端缺 {must}"
     assert 'data-admin-only onclick="openMaterials' not in html, "材料库全员同权限"
+    assert 'id="materialsBtn"' in html.split('class="spacer"')[0], "材料库入口须在顶栏左侧常显，不进更多菜单"
+    assert ".toolbar button.primary{background:color-mix" in html, "顶栏按钮统一底色"
     return "mock全链路列目录/上传/覆盖确认/搜索/下载/改名/删除/建文件夹/无令牌引导/超限"
 
 

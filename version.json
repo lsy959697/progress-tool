@@ -1,5 +1,5 @@
 {
-  "version": "1.8.23",
+  "version": "1.8.24",
   "zip_url": "https://codeload.github.com/lsy959697/progress-tool/zip/refs/heads/main",
-  "notes": "顶部新增材料库入口：文件存私有 GitHub 仓库 progress-materials，全员同权限上传下载改名删除，令牌只存本机"
+  "notes": "顶栏按钮统一同底色胶囊、材料库入口常显；全系统一致性复核：弹窗标题/关闭按钮/卡片圆角统一，去重复入口与 emoji 图标，修骑缝章空预览白块"
 }

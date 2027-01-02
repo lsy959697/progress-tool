@@ -22,12 +22,22 @@ button:hover,.btn:hover{border-color:var(--accent);color:var(--accent)}
 button:active,.btn:active{transform:scale(.97)}
 button:disabled{opacity:.45;cursor:default;transform:none}
 button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* 顶栏统一：全部入口同高胶囊、同字号、同间距（苹果设计语言） */
+/* 顶栏统一：全部入口同底色、同高胶囊、同字号、同间距（苹果设计语言）；
+   主操作只用蓝色字+加粗区分，不再蓝底，避免有的有底有的没底 */
+.toolbar{overflow-x:auto;scrollbar-width:none}
+.toolbar::-webkit-scrollbar{display:none}
+.toolbar h1,.toolbar .tbgroup{flex:none}
+.toolbar .spacer{min-width:10px}
 .toolbar button{white-space:nowrap;height:36px;padding:0 16px;font-size:14px;font-weight:500;
-display:inline-flex;align-items:center;gap:6px;border-radius:999px;line-height:1}
-.toolbar button:not(.primary){background:color-mix(in srgb,var(--bg) 72%,transparent);
-border-color:color-mix(in srgb,var(--line) 85%,transparent)}
-.toolbar button:not(.primary):hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+display:inline-flex;align-items:center;gap:6px;border-radius:999px;line-height:1;
+background:color-mix(in srgb,var(--bg) 88%,var(--line));
+border:1px solid color-mix(in srgb,var(--line) 90%,transparent);color:var(--text)}
+.toolbar button:hover{background:color-mix(in srgb,var(--accent) 12%,var(--bg));color:var(--accent)}
+.toolbar button.primary{background:color-mix(in srgb,var(--bg) 88%,var(--line));
+border-color:color-mix(in srgb,var(--accent) 45%,var(--line));color:var(--accent);font-weight:700}
+.toolbar button.primary:hover{background:color-mix(in srgb,var(--accent) 12%,var(--bg));color:var(--accent)}
+@media(max-width:1280px){.toolbar{gap:7px;padding:12px 12px}.toolbar button{padding:0 12px;font-size:13.5px}
+.toolbar h1{font-size:17px;margin-right:2px}.tbgroup{gap:6px}}
 .toolbar .bellbtn{padding:0 14px}
 .toolbar h1{font-weight:700}
 .tbgroup{display:flex;gap:8px;align-items:center;flex:none}
@@ -160,8 +170,9 @@ box-shadow:-16px 0 48px rgba(0,0,0,.2);padding:22px;overflow:auto;transform:tran
 .sheet{background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(26px) saturate(1.8);
 -webkit-backdrop-filter:blur(26px) saturate(1.8);border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
 border-radius:28px;box-shadow:0 24px 64px rgba(0,0,0,.28);max-width:920px;width:100%;max-height:92dvh;overflow:auto;padding:24px}
-.sheet h2{margin-top:0}
-.rowline{border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:8px 0;display:flex;gap:10px;align-items:flex-start}
+.sheet h2{margin:0 0 14px;font-size:20px;font-weight:700;letter-spacing:.01em}
+.sheet .closebtn{padding:6px 16px;font-size:14px;flex:none}
+.rowline{border:1px solid var(--line);border-radius:16px;padding:10px 14px;margin:8px 0;display:flex;gap:10px;align-items:flex-start}
 .muted{color:var(--muted);font-size:13px}.warn{color:#b54708}.err{color:var(--redtext)}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:80;background:var(--text);
 color:var(--bg);padding:10px 22px;border-radius:999px;display:none;box-shadow:0 8px 28px rgba(0,0,0,.25)}
@@ -230,7 +241,7 @@ box-shadow:0 24px 64px rgba(0,0,0,.28)}
 .loginCard h2{margin:0 0 6px}.loginCard input{width:100%;border-radius:14px;margin:6px 0}
 .loginCard button{width:100%;padding:11px;margin-top:10px}
 .setrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);
-border-radius:14px;padding:10px 14px;margin:8px 0}
+border-radius:16px;padding:10px 14px;margin:8px 0}
 .setrow input[type=text]{border-radius:10px;padding:6px 10px}
 .subchecks{display:flex;gap:6px;flex-wrap:wrap}
 .subchecks label{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
@@ -262,13 +273,13 @@ td.selcol,th.selcol{text-align:center;padding-left:4px;padding-right:4px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--card)}
 .seg button{border:none;border-radius:0;padding:7px 16px;background:transparent}
 .seg button.on{background:var(--text);color:var(--bg)}
-.empwrap{overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.empwrap{overflow:auto;border:1px solid var(--line);border-radius:20px;background:var(--card)}
 table.emptable{min-width:980px}
 table.emptable th{cursor:pointer}
 table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeric:tabular-nums}
 .empname{cursor:pointer;color:var(--accent);font-weight:600;white-space:nowrap}
 .chartgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
-.chartbox{border:1px solid var(--line);border-radius:16px;padding:12px 14px;background:var(--card);min-width:0}
+.chartbox{border:1px solid var(--line);border-radius:20px;padding:12px 14px;background:var(--card);min-width:0}
 .chartbox h3{margin:0 0 8px;font-size:14px}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px}
@@ -284,7 +295,7 @@ table.emptable td.num,table.emptable th.num{text-align:right;font-variant-numeri
 @media(max-width:760px){.guidegrid,.guidecheck{grid-template-columns:1fr}}
 .upddot{display:none;position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
 .exsheet{max-width:560px}.exsheet .excard{border:none;box-shadow:none;padding:0;background:transparent;height:auto}
-.exhead{display:flex;align-items:baseline;gap:8px;margin-bottom:14px}.exhead h3{margin:0;font-size:17px;font-weight:700;letter-spacing:.01em}
+.exhead{display:flex;align-items:baseline;gap:8px;margin-bottom:14px}.exhead h3{margin:0;font-size:20px;font-weight:700;letter-spacing:.01em}
 .exhead .src{margin-left:auto;color:var(--accent);font-size:13px}
 .exrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .excard input,.excard select{width:100%;min-width:0}
@@ -352,7 +363,7 @@ width:100%;border-radius:12px;padding:9px 13px}
 .qfzsheet{max-width:1180px}.qfzgrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px}
 @media(max-width:860px){.qfzgrid{grid-template-columns:1fr}}
 .qfzstage{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:20px;min-height:520px;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#qfzCanvas{max-width:100%;max-height:68dvh;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.18)}
+#qfzCanvas:not([width]){display:none}#qfzCanvas{max-width:100%;max-height:68dvh;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.18)}
 #qfzStampImg{position:absolute;display:none;cursor:grab;touch-action:none;outline:1.5px dashed #ff3b30;outline-offset:2px}
 #qfzStampImg:active{cursor:grabbing}
 .qfzExtraImg{position:absolute;display:none;cursor:grab;touch-action:none;outline:1.5px dashed #007aff;outline-offset:2px}
@@ -379,12 +390,12 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
 /* 材料库 */
 .matsheet{max-width:980px}
 .mathead{display:flex;align-items:center;gap:10px}
-.mathead h3{margin:0;font-size:19px}
+.mathead h3{margin:0;font-size:20px;font-weight:700}
 .matbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 10px}
 .matbar input[type=search]{flex:1;min-width:180px}
 .crumbs{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:14px}
 .crumbs button{padding:4px 10px;border-radius:999px}
-.dropzone{border:1.5px dashed color-mix(in srgb,var(--accent) 55%,transparent);border-radius:18px;
+.matsheet .dropzone{border:1.5px dashed color-mix(in srgb,var(--accent) 55%,transparent);border-radius:18px;
  padding:16px;text-align:center;color:var(--muted);margin:10px 0;transition:background .15s}
 .dropzone.over{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text)}
 .mattable{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
@@ -404,11 +415,11 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
     <button class="primary" onclick="openInbox()">数据引入</button>
     <button onclick="openExpress()">快递查询</button>
     <button onclick="openQfz()">骑缝章</button>
-    <button onclick="openMaterials()">材料库</button>
+    <button id="materialsBtn" onclick="openMaterials()">材料库</button>
   </div>
   <div class="spacer"></div>
   <div class="tbgroup">
-    <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">🔔 通知<span class="bellbadge"></span></button></span>
+    <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">通知<span class="bellbadge"></span></button></span>
     <span class="updwrap"><button id="transferBtn" onclick="openTransfers()">我的转移</button><span class="upddot" id="trDot"></span></span>
     <span class="menuwrap"><button id="moreBtn" onclick="toggleMenu('moreMenu',event)">更多 ▾<span class="menudot" id="moreDot"></span></button>
       <div class="menu" id="moreMenu">
@@ -467,12 +478,12 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
 
 <div class="modal" id="matModal"><div class="sheet matsheet">
   <div class="mathead"><h3>材料库</h3><span class="muted" id="matRepo"></span>
-    <span style="flex:1"></span><button onclick="closeModal('matModal')">关闭</button></div>
+    <span style="flex:1"></span><button class="closebtn" onclick="closeModal('matModal')">关闭</button></div>
   <div id="matBody"></div>
 </div></div>
 <div class="modal" id="expressModal"><div class="sheet exsheet">
   <div class="panel excard" id="expressPanel">
-    <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span><button onclick="closeModal('expressModal')" style="margin-left:8px;padding:4px 12px">关闭</button></div>
+    <div class="exhead"><h3>快递查询</h3><span class="src">快递100</span><button class="closebtn" onclick="closeModal('expressModal')" style="margin-left:8px">关闭</button></div>
     <div class="exform">
       <input id="exNum" placeholder="单号" autocomplete="off" onkeydown="if(event.key==='Enter')queryExpress()">
       <div class="exrow">
@@ -505,7 +516,7 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
 
 
 <div class="modal" id="qfzModal"><div class="sheet wide qfzsheet">
-  <div class="exhead"><h3>骑缝章</h3><span class="src">本地处理 · 文件不上传</span><button onclick="closeModal('qfzModal')" style="margin-left:8px;padding:4px 12px">关闭</button></div>
+  <div class="exhead"><h3>骑缝章</h3><span class="src">本地处理 · 文件不上传</span><button class="closebtn" onclick="closeModal('qfzModal')" style="margin-left:8px">关闭</button></div>
   <div class="qfzgrid">
     <div class="qfzprev">
       <div class="qfzstage" id="qfzStage">
@@ -521,8 +532,8 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
       </div>
     </div>
     <div class="qfzctl">
-      <label class="qfzfile">📄 选择 PDF<input type="file" id="qfzPdf" accept="application/pdf" hidden onchange="qfzLoadPdf(this)"></label>
-      <label class="qfzfile">🔴 选择印章图片<input type="file" id="qfzStamp" accept="image/*" hidden onchange="qfzLoadStamp(this)"></label>
+      <label class="qfzfile">选择 PDF<input type="file" id="qfzPdf" accept="application/pdf" hidden onchange="qfzLoadPdf(this)"></label>
+      <label class="qfzfile">选择印章图片<input type="file" id="qfzStamp" accept="image/*" hidden onchange="qfzLoadStamp(this)"></label>
       <div class="muted" id="qfzFileInfo">未选择文件</div>
       <div class="step">盖章方式</div>
       <div class="seg" id="qfzMode">
@@ -614,8 +625,6 @@ border:2px solid #fff;cursor:nwse-resize;touch-action:none;z-index:6;display:non
   </div>
   <p class="muted">清完存量后日常这样用：有新进展就截图进「数据引入」识别落账；打开工具先看停滞 3 天+ 和待确认，逐个跟进；每周导出一份留底。</p>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button class="primary" onclick="guideToInbox()">去数据引入</button>
-    <a class="btn" href="/api/template-excel">下载 Excel 模板</a>
     <button onclick="closeModal('guideModal')">关闭</button>
   </div>
 </div></div>
@@ -1088,18 +1097,18 @@ function renderCalendar(baseRows){
     const ds=ymd(d.getFullYear(),d.getMonth(),d.getDate()),cnt=counts[ds]||0,rcnt=remCounts[ds]||0;
     cells.push(`<button class="calday${d.getMonth()!==m?" dim":""}${ds===today?" today":""}${ds===selectedDate?" sel":""}"
       title="${ds}${cnt?` · ${cnt} 条事项（截图/更新）`:""}${rcnt?` · ${rcnt} 条提醒`:""}，点击看当天/建提醒"
-      onclick="calPick('${ds}')">${d.getDate()}${cnt?`<span class="cnt">${cnt}</span><span class="dot"></span>`:""}${rcnt?`<span class="rcnt">🔔${rcnt}</span><span class="rdot"></span>`:""}</button>`)}
+      onclick="calPick('${ds}')">${d.getDate()}${cnt?`<span class="cnt">${cnt}</span><span class="dot"></span>`:""}${rcnt?`<span class="rcnt">${rcnt}</span><span class="rdot"></span>`:""}</button>`)}
   const wk=["日","一","二","三","四","五","六"][now.getDay()];
   $("calPanel").innerHTML=
     `<div class="calhead"><span class="ym">${y} 年 ${m+1} 月</span>
      <button title="上个月" onclick="calMove(-1)">‹</button>
      <button title="下个月" onclick="calMove(1)">›</button>
-     <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">🔔<span class="bellbadge"></span></button></span></div>
+     <span class="bellwrap"><button class="bellbtn" title="通知中心：到期提醒" onclick="openNotify()">通知<span class="bellbadge"></span></button></span></div>
      <div class="calclock">今天 ${today} 星期${wk} <span id="calClock"></span></div>
      <div class="calgrid">${["一","二","三","四","五","六","日"].map(x=>`<div class="wd">${x}</div>`).join("")}${cells.join("")}</div>
      <div class="calfoot"><button onclick="calToday()">回到本月</button>
      ${selectedDate?`<span class="chip">${selectedDate} 筛选中<button title="清除日期筛选" onclick="selectedDate='';render()">✕</button></span>`
-       :'<span class="muted">点日期看当天事项/建提醒，🔔为提醒日</span>'}</div>`;
+       :'<span class="muted">点日期看当天事项/建提醒，橙点为提醒日</span>'}</div>`;
   tickClock();
 }
 function tickClock(){const el=$("calClock");if(!el)return;const t=new Date();
@@ -2360,7 +2369,7 @@ function matCrumbs(){
 function renderMatList(entries){
   const rows=entries.map(e=>{
     const isDir=e.type==="dir";
-    return `<tr><td>${isDir?"📁":"📄"} ${isDir?`<a href="#" onclick="loadMaterials('${e.path.replace(/'/g,"\\'")}');return false">${esc(e.name)}</a>`:esc(e.name)}</td>
+    return `<tr><td>${isDir?"[文件夹] ":""}${isDir?`<a href="#" onclick="loadMaterials('${e.path.replace(/'/g,"\\'")}');return false">${esc(e.name)}</a>`:esc(e.name)}</td>
     <td>${isDir?"—":matSize(e.size)}</td><td>${matDate(e.updated)}</td><td>${esc(e.uploader||"—")}</td>
     <td class="ops">${isDir?"":`<button onclick="matDownload('${e.path.replace(/'/g,"\\'")}')">下载</button>`}
     <button onclick="matRename('${e.path.replace(/'/g,"\\'")}','${e.name.replace(/'/g,"\\'")}')">改名</button>
